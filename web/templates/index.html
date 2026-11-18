@@ -176,9 +176,17 @@
           <label><span class="lbl">Model · moderate</span><input id="set-model_moderate" class="inp" placeholder="sonnet"/></label>
           <label><span class="lbl">Model · complex</span><input id="set-model_complex" class="inp" placeholder="opus"/></label>
         </div>
+        <details class="claude_code-sub mt-3 bg-[#0a1424] rounded border border-[#1c2a40] p-3">
+          <summary class="text-[12px] text-sky-300 cursor-pointer">Import login session (no API key, no console) ▾</summary>
+          <p class="text-[11px] text-slate-500 mt-2">On any computer with a browser, run <code class="text-slate-400">claude login</code> (Pro/Max), then
+            paste the contents of <code class="text-slate-400">~/.claude/.credentials.json</code> here. RedSim writes it onto the appliance so the
+            Claude CLI runs under your subscription — no API key.</p>
+          <textarea id="imp-claude_code" rows="3" class="inp w-full mt-2 font-mono text-[11px]" placeholder='{"claudeAiOauth": { ... }}'></textarea>
+          <button onclick="importSession('claude_code')" class="mt-2 bg-[#132033] hover:bg-[#1b2d47] text-sky-300 text-[12px] px-3 py-1.5 rounded border border-[#2b5c86]">Import session</button>
+        </details>
         <div class="flex items-center gap-3 mt-3">
           <button onclick="logoutBackend('claude_code')" class="text-rose-300 hover:text-rose-200 text-[12px] px-3 py-1.5 rounded border border-rose-900/60">Disconnect / Log out</button>
-          <span class="claude_code-sub text-[11px] text-slate-500">Subscription: run <code class="text-slate-400">claude login</code> once on the appliance console (OAuth can't be done from this page).</span>
+          <span class="claude_code-sub text-[11px] text-slate-500">Or run <code class="text-slate-400">claude login</code> once on the appliance console.</span>
           <span class="claude_code-apikey hidden text-[11px] text-slate-500">API key: paste it and Save — fully configured here, no console step.</span>
         </div>
       </div>
@@ -204,9 +212,16 @@
           <label><span class="lbl">Model · moderate</span><input id="set-codex_model_moderate" class="inp" placeholder="(codex default)"/></label>
           <label><span class="lbl">Model · complex</span><input id="set-codex_model_complex" class="inp" placeholder="(codex default)"/></label>
         </div>
+        <details class="codex-sub mt-3 bg-[#0a1424] rounded border border-[#1c2a40] p-3">
+          <summary class="text-[12px] text-sky-300 cursor-pointer">Import login session (no API key, no console) ▾</summary>
+          <p class="text-[11px] text-slate-500 mt-2">On any computer with a browser, run <code class="text-slate-400">codex login</code> (ChatGPT Plus/Pro), then
+            paste the contents of <code class="text-slate-400">~/.codex/auth.json</code> here. RedSim writes it onto the appliance so Codex runs under
+            your subscription — no API key. (Codex uses a localhost callback, so importing is the reliable headless route.)</p>
+          <textarea id="imp-codex" rows="3" class="inp w-full mt-2 font-mono text-[11px]" placeholder='{"tokens": { ... }}'></textarea>
+          <button onclick="importSession('codex')" class="mt-2 bg-[#132033] hover:bg-[#1b2d47] text-sky-300 text-[12px] px-3 py-1.5 rounded border border-[#2b5c86]">Import session</button>
+        </details>
         <div class="flex items-center gap-3 mt-3">
           <button onclick="logoutBackend('codex')" class="text-rose-300 hover:text-rose-200 text-[12px] px-3 py-1.5 rounded border border-rose-900/60">Disconnect / Log out</button>
-          <span class="codex-sub text-[11px] text-slate-500">Subscription: run <code class="text-slate-400">codex login</code> once on the appliance console.</span>
           <span class="codex-apikey hidden text-[11px] text-slate-500">API key: paste it and Save — no console step.</span>
         </div>
       </div>
@@ -435,10 +450,26 @@ function paintBackendStatus(backends){
   for(const k of ["claude_code","codex"]){
     const span = el("status-"+k); if(!span||!backends||!backends[k]) continue;
     const r = backends[k];
-    span.className = "badge "+(r.ready?"b-FIRED":"b-SKIPPED");
-    span.textContent = r.ready ? "detected" : "not found";
+    let label, cls;
+    if(!r.ready){ label="not found"; cls="b-SKIPPED"; }
+    else if(r.auth==="api_key"){ label = r.has_key?"API key set":"key missing"; cls = r.has_key?"b-FIRED":"b-SKIPPED"; }
+    else { // subscription
+      if(r.session===true){ label="logged in"; cls="b-FIRED"; }
+      else if(r.session===false){ label="detected · not logged in"; cls="b-SKIPPED"; }
+      else { label="detected"; cls="b-FIRED"; }
+    }
+    span.className = "badge "+cls;
+    span.textContent = label;
     span.title = r.info||"";
   }
+}
+async function importSession(be){
+  const raw = el("imp-"+be).value.trim();
+  if(!raw){ alert("Paste the session JSON first."); return; }
+  const r = await (await fetch("/api/backend/import_session",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({backend:be,credentials:raw})})).json();
+  const note = el("set-note");
+  if(r.error){ note.className="text-[12px] text-rose-400"; note.textContent=r.error; }
+  else { note.className="text-[12px] text-emerald-400"; note.textContent="Session imported — "+(be==="codex"?"Codex":"Claude")+" now logged in."; el("imp-"+be).value=""; if(r.backends) paintBackendStatus(r.backends); }
 }
 async function loadSettings(){
   const d = await (await fetch("/api/settings")).json();

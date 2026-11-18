@@ -133,6 +133,29 @@ async def api_doctor() -> dict:
     }
 
 
+# where each CLI stores its subscription OAuth session (service runs as root)
+_SESSION_TARGETS = {
+    "claude_code": ("~/.claude", ".credentials.json"),
+    "codex": ("~/.codex", "auth.json"),
+}
+
+
+def _session_file(backend: str):
+    tgt = _SESSION_TARGETS.get(backend)
+    if not tgt:
+        return None
+    import pathlib
+    return pathlib.Path(os.path.expanduser(tgt[0])) / tgt[1]
+
+
+def _session_present(backend: str):
+    fp = _session_file(backend)
+    try:
+        return bool(fp and fp.exists())
+    except Exception:
+        return None
+
+
 def _backend_probe() -> Dict[str, Any]:
     """Live readiness of each AI backend, independent of which one is active —
     so the Settings UI can show 'Claude: ready / Codex: not found' at a glance."""
@@ -144,7 +167,8 @@ def _backend_probe() -> Dict[str, Any]:
     for key, be in (("claude_code", ClaudeCodeBackend(s)), ("codex", CodexBackend(s))):
         ok, info = be.available()
         method, has_key = auth[key]
-        out[key] = {"ready": ok, "info": info, "auth": method, "has_key": has_key}
+        out[key] = {"ready": ok, "info": info, "auth": method, "has_key": has_key,
+                    "session": _session_present(key)}
     return out
 
 
@@ -314,15 +338,55 @@ async def api_backend_logout(req: LogoutReq) -> dict:
         reload_settings()
         return {"ok": True, "detail": "API key cleared.", "backends": _backend_probe()}
 
-    # subscription: run `<cli> logout`
-    if not shutil.which(cli):
-        return {"error": f"'{cli}' CLI not found on PATH — nothing to log out."}
+    # subscription: remove the imported/stored session file AND run `<cli> logout`
+    removed = False
+    fp = _session_file(be)
     try:
-        proc = subprocess.run([cli, "logout"], capture_output=True, text=True, timeout=30)
+        if fp and fp.exists():
+            fp.unlink()
+            removed = True
+    except Exception:
+        pass
+    if shutil.which(cli):
+        try:
+            subprocess.run([cli, "logout"], capture_output=True, text=True, timeout=30)
+        except Exception:
+            pass
+    detail = "logged out" + (" (session file removed)" if removed else "")
+    return {"ok": True, "detail": detail, "backends": _backend_probe()}
+
+
+class ImportSessionReq(BaseModel):
+    backend: str
+    credentials: str
+
+
+@app.post("/api/backend/import_session")
+async def api_import_session(req: ImportSessionReq) -> dict:
+    """Write a subscription OAuth session, obtained by logging in on a machine
+    that has a browser, into the CLI's config dir on the appliance — so the
+    subscription backend works headless, with no API key and no console login.
+    Paste the contents of ~/.claude/.credentials.json (Claude) or
+    ~/.codex/auth.json (Codex) from that machine."""
+    import json as _json
+    if req.backend not in _SESSION_TARGETS:
+        return {"error": f"unknown backend '{req.backend}'"}
+    raw = (req.credentials or "").strip()
+    if not raw:
+        return {"error": "paste the session JSON from ~/.claude/.credentials.json or ~/.codex/auth.json"}
+    try:
+        _json.loads(raw)
+    except Exception:
+        return {"error": "that doesn't look like valid JSON credentials"}
+    fp = _session_file(req.backend)
+    try:
+        fp.parent.mkdir(parents=True, exist_ok=True)
+        os.chmod(fp.parent, 0o700)
+        fp.write_text(raw)
+        os.chmod(fp, 0o600)
     except Exception as e:
-        return {"error": f"{cli} logout failed: {e}"}
-    msg = (proc.stdout or proc.stderr or "").strip()[-200:] or "logged out"
-    return {"ok": proc.returncode == 0, "detail": msg, "backends": _backend_probe()}
+        return {"error": f"could not write session file: {e}"}
+    return {"ok": True, "detail": f"session imported to {fp}", "backends": _backend_probe()}
 
 
 @app.get("/api/runs")

@@ -290,15 +290,20 @@ Each backend has a **Sign-in method** selector:
   write-only (shows as `********`, never echoed back). **Disconnect / Log out**
   clears it. Use this for one-field setup or for whoever runs the tool with an API key.
 - **Subscription** — runs under your Claude Pro/Max or ChatGPT Plus/Pro sign-in with
-  no API key. This needs a **one-time interactive login on the appliance console**
-  (GNS3 console → login `redsim`/`vanguard`), because the OAuth flow redirects to
-  localhost and a web page can't complete it for a headless box:
-  ```bash
-  claude login     # Claude Code backend  (Pro/Max)
-  codex  login     # ChatGPT Codex backend (Plus/Pro)
-  ```
-  The GUI still shows live **detected/not found** status and a **Disconnect / Log out**
-  button (runs `claude logout` / `codex logout`).
+  **no API key**. Two ways to complete the one-time login:
+  1. **Import login session from the GUI (no console).** On any computer that has a
+     browser, run `claude login` / `codex login`, then copy the contents of
+     `~/.claude/.credentials.json` (Claude) or `~/.codex/auth.json` (Codex) and paste
+     it into **Settings → that backend → Import login session**. RedSim writes it onto
+     the appliance and the badge flips to **logged in**. This is the reliable headless
+     route (Codex especially, since its login uses a localhost callback).
+  2. **Console login on the appliance.** GNS3 console → login `redsim`/`vanguard`:
+     ```bash
+     claude login     # Claude Code backend  (Pro/Max)
+     codex  login     # ChatGPT Codex backend (Plus/Pro)
+     ```
+  Either way the GUI shows live status (**logged in** / **detected · not logged in** /
+  **not found**) and a **Disconnect / Log out** button that removes the session.
 
 If a backend shows **not found**, its CLI isn't installed on the appliance — install
 it (`npm i -g @anthropic-ai/claude-code`, or OpenAI's `codex` per their docs) or point
