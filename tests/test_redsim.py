@@ -1,0 +1,335 @@
+"""Unit tests for Vanguard-RedSim."""
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+import unittest
+
+from config import get_settings
+from harness.inventory import LabInventory
+from harness.models import Scenario, FireResult, FireStatus, ScenarioOutcome, ScenarioResult
+from harness.scoring import score_scenario
+from harness.scenarios import load_scenarios
+from harness.orchestrator import Orchestrator
+
+SCEN_DIR = os.path.join(os.path.dirname(__file__), "..", "scenarios")
+
+
+class TestInventory(unittest.TestCase):
+    def setUp(self):
+        self.inv = LabInventory(["192.168.20.0/24", "10.0.0.0/8"], "sealed", False)
+
+    def test_in_scope(self):
+        self.assertTrue(self.inv.check("192.168.20.55").ok)
+        self.assertTrue(self.inv.check("10.4.4.4").ok)
+
+    def test_public_sealed_refused(self):
+        self.assertFalse(self.inv.check("1.1.1.1").ok)
+
+    def test_out_of_scope_private_refused(self):
+        self.assertFalse(self.inv.check("172.20.0.1").ok)
+
+    def test_controlled_egress_allows_public_when_flagged(self):
+        inv = LabInventory(["192.168.20.0/24"], "controlled", True)
+        self.assertTrue(inv.check("1.1.1.1").ok)
+
+    def test_controlled_egress_still_blocks_without_flag(self):
+        inv = LabInventory(["192.168.20.0/24"], "controlled", False)
+        self.assertFalse(inv.check("1.1.1.1").ok)
+
+
+class TestScoring(unittest.TestCase):
+    def _fire(self, status=FireStatus.FIRED):
+        return FireResult(status=status, generator="x", target="192.168.20.55",
+                          started_at=time.time(), ended_at=time.time())
+
+    def test_skipped_not_fired(self):
+        sc = Scenario.from_dict({"id": "a", "generator": "ssh_bruteforce",
+                                 "target": "1.1.1.1", "expected_detections": ["Brute-Force"]})
+        res = score_scenario(sc, self._fire(FireStatus.SKIPPED), [], True)
+        self.assertEqual(res.outcome, ScenarioOutcome.NOT_FIRED)
+
+    def test_unscored_when_collector_off(self):
+        sc = Scenario.from_dict({"id": "a", "generator": "ssh_bruteforce",
+                                 "target": "192.168.20.55", "expected_detections": ["Brute-Force"]})
+        res = score_scenario(sc, self._fire(), [], collector_configured=False)
+        self.assertEqual(res.outcome, ScenarioOutcome.UNSCORED)
+
+    def test_miss(self):
+        sc = Scenario.from_dict({"id": "a", "generator": "ssh_bruteforce",
+                                 "target": "192.168.20.55", "expected_detections": ["Brute-Force"]})
+        res = score_scenario(sc, self._fire(), [], True)
+        self.assertEqual(res.outcome, ScenarioOutcome.MISS)
+
+    def test_hit_and_latency(self):
+        from harness.models import Detection
+        start = time.time()
+        fire = FireResult(status=FireStatus.FIRED, generator="x", target="192.168.20.55",
+                          started_at=start, ended_at=start)
+        det = Detection(detection_id="1", detection_type="Brute-Force Attack",
+                        category="lateral", src_ip="192.168.20.55", dst_ips=[],
+                        first_timestamp=start + 10)
+        sc = Scenario.from_dict({"id": "a", "generator": "ssh_bruteforce",
+                                 "target": "192.168.20.55", "expected_detections": ["Brute-Force"]})
+        res = score_scenario(sc, fire, [det], True)
+        self.assertEqual(res.outcome, ScenarioOutcome.HIT)
+        self.assertAlmostEqual(res.detection_latency_s, 10, delta=1)
+
+    def test_partial(self):
+        from harness.models import Detection
+        start = time.time()
+        fire = FireResult(status=FireStatus.FIRED, generator="x", target="192.168.20.9",
+                          started_at=start, ended_at=start)
+        det = Detection(detection_id="1", detection_type="Hidden Tunnel",
+                        category="cc", src_ip="192.168.20.9", dst_ips=[],
+                        first_timestamp=start + 5)
+        sc = Scenario.from_dict({"id": "c2", "generator": "flightsim", "target": "192.168.20.9",
+                                 "expected_detections": ["Hidden Tunnel", "External Remote Access"]})
+        res = score_scenario(sc, fire, [det], True)
+        self.assertEqual(res.outcome, ScenarioOutcome.PARTIAL)
+
+
+class TestScenarios(unittest.TestCase):
+    def test_all_load(self):
+        scens = load_scenarios(SCEN_DIR)
+        self.assertGreaterEqual(len(scens), 13)
+        for s in scens.values():
+            self.assertTrue(s.generator)
+            self.assertTrue(s.id)
+
+    def test_generators_resolve(self):
+        from harness.generators import build_registry
+        from harness.inventory import LabInventory
+        s = get_settings()
+        gens = build_registry(s, LabInventory(["192.168.20.0/24"]))
+        scens = load_scenarios(SCEN_DIR)
+        for sc in scens.values():
+            self.assertIn(sc.generator, gens, f"{sc.id} -> unknown generator {sc.generator}")
+
+
+class TestOrchestratorMock(unittest.TestCase):
+    def test_ssh_slice_hit(self):
+        s = get_settings()
+        s.dry_run = True
+        s.vectra_mock = True
+        s.lab_scopes = "192.168.20.0/24"
+        s.egress_mode = "sealed"
+        orch = Orchestrator(s)
+        orch._dwell = lambda sec: None
+        scens = load_scenarios(SCEN_DIR)
+        res = orch.run_scenario(scens["ssh-bruteforce-ubuntu"])
+        self.assertEqual(res.outcome, ScenarioOutcome.HIT)
+
+
+class TestMitigationKB(unittest.TestCase):
+    def test_all_techniques_covered(self):
+        from harness import mitigation_kb
+        for t in ["T1110.001", "T1496", "T1071.001", "T1048", "T1558.003"]:
+            a = mitigation_kb.analyze(t)
+            self.assertTrue(a["how_exploited"])
+            self.assertTrue(a["mitigations"])
+            for m in a["mitigations"]:
+                self.assertTrue(m["frameworks"])
+
+    def test_unknown_technique_generic(self):
+        from harness import mitigation_kb
+        a = mitigation_kb.analyze("T9999")
+        self.assertEqual(a["title"], "Unmapped technique")
+
+
+class TestModelSwitching(unittest.TestCase):
+    def test_complexity_to_model(self):
+        s = get_settings()
+        s.model_simple, s.model_moderate, s.model_complex = "haiku", "sonnet", "opus"
+        self.assertEqual(s.model_for_complexity("simple"), "haiku")
+        self.assertEqual(s.model_for_complexity("complex"), "opus")
+        self.assertEqual(s.model_for_complexity(None), "sonnet")
+        self.assertEqual(s.model_for_complexity("weird"), "sonnet")
+
+    def test_claude_backend_picks_model(self):
+        from harness.llm_backend import ClaudeCodeBackend
+        s = get_settings()
+        s.model_simple, s.model_complex = "haiku", "opus"
+        b = ClaudeCodeBackend(s)
+        self.assertEqual(b._model("simple"), "haiku")
+        self.assertEqual(b._model("complex"), "opus")
+
+    def test_claude_envelope_parse(self):
+        from harness.llm_backend import ClaudeCodeBackend
+        import json
+        ok = ClaudeCodeBackend._parse(json.dumps({"result": "hello there", "is_error": False}), "opus")
+        self.assertTrue(ok.ok)
+        self.assertEqual(ok.text, "hello there")
+        err = ClaudeCodeBackend._parse(json.dumps({"result": "boom", "is_error": True}), "opus")
+        self.assertFalse(err.ok)
+        plain = ClaudeCodeBackend._parse("just text, not json", "opus")
+        self.assertTrue(plain.ok)
+        self.assertEqual(plain.text, "just text, not json")
+        empty = ClaudeCodeBackend._parse("", "opus")
+        self.assertFalse(empty.ok)
+
+
+class TestCodexBackend(unittest.TestCase):
+    def test_build_backend_selects_codex(self):
+        from harness.llm_backend import build_backend, CodexBackend
+        s = get_settings()
+        s.llm_backend = "codex"
+        self.assertIsInstance(build_backend(s), CodexBackend)
+        s.llm_backend = "none"
+
+    def test_codex_complexity_to_model(self):
+        s = get_settings()
+        s.codex_model_simple, s.codex_model_moderate, s.codex_model_complex = "mini", "", "big"
+        from harness.llm_backend import CodexBackend
+        b = CodexBackend(s)
+        self.assertEqual(b._model("simple"), "mini")
+        self.assertEqual(b._model("complex"), "big")
+        self.assertEqual(b._model("moderate"), "")  # blank -> codex default
+
+    def test_codex_unavailable_is_graceful(self):
+        from harness.llm_backend import CodexBackend
+        s = get_settings()
+        s.codex_cli = "definitely-not-a-real-binary-xyz"
+        res = CodexBackend(s).reason("hi")
+        self.assertFalse(res.ok)
+        self.assertIn("not found", res.detail)
+        s.codex_cli = "codex"
+
+
+class TestSettingsPersistence(unittest.TestCase):
+    def test_env_roundtrip_and_reload(self):
+        import tempfile, config
+        tmp = tempfile.mkdtemp()
+        os.environ["REDSIM_ENV_FILE"] = os.path.join(tmp, ".env")
+        try:
+            config.apply_env_updates({"REDSIM_LLM_BACKEND": "codex",
+                                      "REDSIM_LLM_TIMEOUT": "77"})
+            s = config.reload_settings()
+            self.assertEqual(s.llm_backend, "codex")
+            self.assertEqual(s.llm_timeout, 77)
+            body = open(os.environ["REDSIM_ENV_FILE"]).read()
+            self.assertIn("REDSIM_LLM_BACKEND=codex", body)
+        finally:
+            os.environ.pop("REDSIM_ENV_FILE", None)
+            os.environ.pop("REDSIM_LLM_BACKEND", None)
+            os.environ.pop("REDSIM_LLM_TIMEOUT", None)
+            config.reload_settings()
+
+
+class TestAnalysis(unittest.TestCase):
+    def test_deterministic_analysis_without_llm(self):
+        from harness.analysis import build_analysis
+        from harness.llm_backend import NullBackend
+        from harness.models import FireResult, FireStatus
+        import time
+        sc = Scenario.from_dict({"id": "x", "name": "k", "technique": "T1558.003",
+                                 "generator": "atomic", "target": "192.168.20.20",
+                                 "expected_detections": ["Kerberoasting"], "complexity": "complex"})
+        res = ScenarioResult(scenario_id="x", scenario_name="k", technique="T1558.003",
+                             outcome=ScenarioOutcome.HIT,
+                             fire=FireResult(FireStatus.FIRED, "atomic", "192.168.20.20", time.time(), time.time()))
+        a = build_analysis(sc, res, NullBackend(), explain=False)
+        self.assertIn("gMSA", str(a["mitigations"]))
+        self.assertIsNone(a["narrative"])
+
+    def test_llm_narrative_with_mock_backend(self):
+        from harness.analysis import build_analysis
+        from harness.llm_backend import LLMBackend, LLMResult
+        from harness.models import FireResult, FireStatus
+        import time
+
+        class MockBackend(LLMBackend):
+            name = "mock"
+            def available(self): return True, "mock"
+            def reason(self, prompt, complexity="moderate", system=None):
+                return LLMResult(ok=True, text="How it was exploited: X. How to prevent it: Y.",
+                                 model="opus-for-"+complexity)
+
+        sc = Scenario.from_dict({"id": "x", "name": "k", "technique": "T1558.003",
+                                 "generator": "atomic", "target": "192.168.20.20",
+                                 "complexity": "complex"})
+        res = ScenarioResult(scenario_id="x", scenario_name="k", technique="T1558.003",
+                             outcome=ScenarioOutcome.HIT,
+                             fire=FireResult(FireStatus.FIRED, "atomic", "192.168.20.20", time.time(), time.time()))
+        a = build_analysis(sc, res, MockBackend(), explain=True)
+        self.assertIn("How it was exploited", a["narrative"])
+        self.assertEqual(a["narrative_model"], "opus-for-complex")
+
+    def test_orchestrator_attaches_analysis(self):
+        s = get_settings()
+        s.dry_run = True
+        s.vectra_mock = True
+        s.lab_scopes = "192.168.20.0/24"
+        s.llm_backend = "none"
+        orch = Orchestrator(s)
+        orch._dwell = lambda sec: None
+        scens = load_scenarios(SCEN_DIR)
+        res = orch.run_scenario(scens["ssh-bruteforce-ubuntu"])
+        self.assertIsNotNone(res.analysis)
+        self.assertTrue(res.analysis["mitigations"])
+
+
+class TestNewGenerators(unittest.TestCase):
+    def setUp(self):
+        self.s = get_settings()
+        self.inv = LabInventory(["192.168.20.0/24", "192.168.10.0/24"], "sealed", False)
+
+    def test_nmap_cidr_allowlist(self):
+        from harness.generators.nmap_scan import NmapGenerator
+        g = NmapGenerator(self.s, self.inv)
+        ok = Scenario.from_dict({"id": "s", "generator": "nmap", "target": "192.168.20.0/24",
+                                 "params": {"profile": "port_sweep"}})
+        self.assertTrue(g.precheck(ok)[0])
+        bad = Scenario.from_dict({"id": "s", "generator": "nmap", "target": "10.0.0.0/8",
+                                  "params": {"profile": "port_sweep"}})
+        self.assertFalse(g.precheck(bad)[0])
+
+    def test_external_tool_requires_command(self):
+        from harness.generators.external_tool import ExternalToolGenerator
+        g = ExternalToolGenerator(self.s, self.inv)
+        bad = Scenario.from_dict({"id": "s", "generator": "external_tool", "target": "192.168.20.20",
+                                  "params": {}})
+        self.assertFalse(g.precheck(bad)[0])
+        ok = Scenario.from_dict({"id": "s", "generator": "external_tool", "target": "192.168.20.20",
+                                 "params": {"command": "GetUserSPNs.py lab/u:p -dc-ip {target}"}})
+        self.assertTrue(g.precheck(ok)[0])
+        self.assertIn("192.168.20.20", " ".join(g._build_cmd(ok)))
+
+    def test_pcap_reorigin_allowlist(self):
+        from harness.generators.pcap_reorigin import PcapReoriginGenerator
+        import tempfile, os
+        g = PcapReoriginGenerator(self.s, self.inv)
+        tmp = tempfile.NamedTemporaryFile(suffix=".pcap", delete=False)
+        tmp.write(b"\xd4\xc3\xb2\xa1"); tmp.close()  # pcap magic; enough for isfile check
+        # out-of-scope new_dst refused
+        bad = Scenario.from_dict({"id": "s", "generator": "pcap_reorigin", "target": "8.8.8.8",
+                                  "params": {"pcap": tmp.name, "mode": "endpoints", "new_src": "192.168.20.5"}})
+        self.assertFalse(g.precheck(bad)[0])
+        # in-scope endpoints ok
+        good = Scenario.from_dict({"id": "s", "generator": "pcap_reorigin", "target": "192.168.20.55",
+                                   "params": {"pcap": tmp.name, "mode": "endpoints", "new_src": "192.168.20.5"}})
+        self.assertTrue(g.precheck(good)[0])
+        os.unlink(tmp.name)
+
+
+class TestCoverage(unittest.TestCase):
+    def test_summary(self):
+        from harness import coverage
+        s = coverage.summarize()
+        self.assertEqual(s["total"], len(coverage.ENTRIES))
+        self.assertEqual(sum(s["by_status"].values()), s["total"])
+        self.assertGreater(s["reachable_pct"], 80.0)
+
+    def test_every_generator_name_valid(self):
+        from harness import coverage
+        from harness.generators import build_registry
+        gens = set(build_registry(get_settings(), LabInventory(["192.168.20.0/24"])).keys())
+        for (_n, _c, _a, gen, _h, status) in coverage.ENTRIES:
+            if status != "behavioral":
+                self.assertIn(gen, gens, f"coverage map references unknown generator {gen}")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

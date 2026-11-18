@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Vanguard-RedSim — Operator Console</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  :root { color-scheme: dark; }
+  body { background:#0a0e14; color:#c9d1d9; font-family:ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+  .card { background:#0f1621; border:1px solid #1e2a3a; border-radius:12px; }
+  .pill { font-size:11px; padding:2px 9px; border-radius:999px; border:1px solid #27354a; }
+  .tab { padding:7px 16px; font-size:13px; border-radius:9px; color:#7c8aa0; cursor:pointer; border:1px solid transparent; }
+  .tab.on { background:#132033; color:#7cc4ff; border-color:#2b5c86; }
+  .inp { background:#0b1220; border:1px solid #27354a; border-radius:7px; padding:6px 9px; font-size:13px; color:#c9d1d9; width:100%; }
+  .inp:focus { outline:none; border-color:#2b5c86; }
+  .lbl { font-size:11px; color:#7c8aa0; margin-bottom:3px; display:block; }
+  .stage { flex:1; text-align:center; padding:8px 4px; border-radius:8px; border:1px solid #1e2a3a;
+           background:#0b1220; font-size:11px; letter-spacing:.06em; color:#5b6b82; transition:all .25s; }
+  .stage.active { background:#132033; color:#7cc4ff; border-color:#2b5c86; box-shadow:0 0 0 1px #2b5c86 inset; }
+  .stage.done { color:#39d98a; border-color:#1f5a3f; }
+  .log { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; line-height:1.55; }
+  .log .s { color:#5b6b82; }
+  .badge { font-size:11px; font-weight:600; padding:2px 8px; border-radius:6px; }
+  .b-HIT,.b-FIRED { background:#0e2e1e; color:#39d98a; border:1px solid #1f5a3f; }
+  .b-MISS,.b-ERROR { background:#2e1414; color:#ff6b6b; border:1px solid #5a1f1f; }
+  .b-PARTIAL { background:#2e2410; color:#f4c152; border:1px solid #5a471f; }
+  .b-NOT_FIRED,.b-SKIPPED { background:#1a1f28; color:#8b97a8; border:1px solid #2a3342; }
+  .b-UNSCORED,.b-SIMULATED { background:#101d2e; color:#6ea8ff; border:1px solid #234267; }
+  .st-covered { color:#39d98a; } .st-tool { color:#f4c152; } .st-pcap { color:#6ea8ff; } .st-behavioral { color:#6b7688; }
+  button { transition:all .15s; }
+  .glow { text-shadow:0 0 18px rgba(124,196,255,.45); }
+  ::-webkit-scrollbar{width:9px;height:9px}::-webkit-scrollbar-thumb{background:#1e2a3a;border-radius:9px}
+  .hidden { display:none !important; }
+</style>
+</head>
+<body class="min-h-screen">
+<div class="max-w-7xl mx-auto px-5 py-6">
+
+  <!-- Header -->
+  <div class="flex items-center justify-between flex-wrap gap-3 mb-4">
+    <h1 class="text-xl font-bold tracking-tight">Vanguard<span class="text-sky-400 glow">RedSim</span>
+      <span class="text-xs font-normal text-slate-500 ml-2">Operator Console</span></h1>
+    <div id="config-pills" class="flex items-center gap-2 text-slate-400"></div>
+  </div>
+
+  <!-- Tabs -->
+  <div class="flex gap-2 mb-5">
+    <div class="tab on" data-tab="simulate" onclick="switchTab('simulate')">▶ Simulate</div>
+    <div class="tab" data-tab="pcap" onclick="switchTab('pcap')">◆ PCAP Replay</div>
+    <div class="tab" data-tab="coverage" onclick="switchTab('coverage')">▦ Coverage</div>
+    <div class="tab" data-tab="stats" onclick="switchTab('stats')">▰ Stats</div>
+    <div class="tab" data-tab="settings" onclick="switchTab('settings')">⚙ Settings</div>
+  </div>
+
+  <!-- ===== SIMULATE TAB ===== -->
+  <div id="tab-simulate" class="tabpanel">
+    <div class="card p-4 mb-5">
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="text-sm font-semibold text-slate-300">Choose detections to generate</h2>
+        <div class="flex items-center gap-2">
+          <select id="dwell" class="inp" style="width:auto">
+            <option value="">Dwell: live</option><option value="5">Dwell: 5s</option>
+            <option value="2" selected>Dwell: fast (2s)</option><option value="0">Dwell: instant</option>
+          </select>
+          <label class="flex items-center gap-1 text-xs text-slate-400 cursor-pointer whitespace-nowrap">
+            <input type="checkbox" id="explain" class="accent-sky-500"/> Explain w/ Claude</label>
+        </div>
+      </div>
+      <!-- global overrides -->
+      <div class="grid grid-cols-2 gap-3 mb-3">
+        <div><label class="lbl">Destination override (optional) — applies to the next fire</label>
+          <input id="ov-dest" class="inp" placeholder="e.g. 192.168.20.55 (blank = scenario default)"/></div>
+        <div><label class="lbl">Source IP (optional) — pcap / nmap / external_tool</label>
+          <input id="ov-src" class="inp" placeholder="e.g. 192.168.20.10"/></div>
+      </div>
+      <div id="scenario-list" class="space-y-2"></div>
+      <button id="fire-all" class="w-full mt-4 bg-sky-600 hover:bg-sky-500 text-white font-semibold rounded-lg py-2.5 text-sm">▶ Fire all scenarios</button>
+      <p class="text-[11px] text-slate-500 mt-2">Generators fire only at allowlisted lab targets. Public targets are refused in sealed egress.</p>
+    </div>
+  </div>
+
+  <!-- ===== PCAP TAB ===== -->
+  <div id="tab-pcap" class="tabpanel hidden">
+    <div class="card p-4 mb-5">
+      <h2 class="text-sm font-semibold text-slate-300 mb-1">Replay a customer / red-team capture into the lab</h2>
+      <p class="text-[11px] text-slate-500 mb-3">Upload a PCAP, rewrite its addresses to lab-valid IPs, and replay so a real attack drives your sensor. No commands needed.</p>
+      <div class="grid grid-cols-2 gap-3">
+        <div class="col-span-2"><label class="lbl">PCAP file (.pcap / .pcapng)</label>
+          <input id="pcap-file" type="file" accept=".pcap,.pcapng,.cap" class="inp"/></div>
+        <div><label class="lbl">Remap mode</label>
+          <select id="pcap-mode" class="inp" onchange="pcapModeChange()">
+            <option value="endpoints">endpoints — collapse to one lab conversation (dest-only / custom src+dst)</option>
+            <option value="pnat">pnat — preserve structure, remap ranges</option>
+          </select></div>
+        <div><label class="lbl">Replay interface (optional) — blank = rewrite only</label>
+          <input id="pcap-iface" class="inp" placeholder="e.g. eth1 (mirrored to sensor)"/></div>
+        <div id="pcap-ep-src"><label class="lbl">New source IP (lab)</label>
+          <input id="pcap-src" class="inp" placeholder="192.168.20.10"/></div>
+        <div id="pcap-ep-dst"><label class="lbl">New destination IP (lab target)</label>
+          <input id="pcap-dst" class="inp" placeholder="192.168.20.55"/></div>
+        <div id="pcap-pnat-wrap" class="col-span-2 hidden"><label class="lbl">Range maps — comma-separated oldCIDR:newCIDR</label>
+          <input id="pcap-pnat" class="inp" placeholder="203.0.113.0/24:192.168.20.0/24, 10.10.0.0/16:192.168.20.0/24"/></div>
+      </div>
+      <button id="fire-pcap" onclick="firePcap()" class="w-full mt-4 bg-sky-600 hover:bg-sky-500 text-white font-semibold rounded-lg py-2.5 text-sm">◆ Re-originate &amp; replay</button>
+      <p id="pcap-note" class="text-[11px] text-slate-500 mt-2">Every lab-side address is allowlist-checked before anything runs.</p>
+    </div>
+  </div>
+
+  <!-- ===== COVERAGE TAB ===== -->
+  <div id="tab-coverage" class="tabpanel hidden">
+    <div class="card p-4 mb-5">
+      <div class="flex items-center justify-between mb-3 flex-wrap gap-2">
+        <h2 class="text-sm font-semibold text-slate-300">Vectra network-detection coverage</h2>
+        <div id="cov-summary" class="text-xs text-slate-400"></div>
+      </div>
+      <div id="cov-legend" class="text-[11px] text-slate-500 mb-3"></div>
+      <div id="coverage-body" class="text-sm text-slate-500">Loading…</div>
+    </div>
+  </div>
+
+  <!-- ===== STATS TAB ===== -->
+  <div id="tab-stats" class="tabpanel hidden">
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-5">
+      <div class="card p-4"><div class="text-[11px] text-slate-500">Agents ready</div><div id="kpi-agents" class="text-2xl font-bold text-slate-100 mt-1">—</div></div>
+      <div class="card p-4"><div class="text-[11px] text-slate-500">Runs recorded</div><div id="kpi-runs" class="text-2xl font-bold text-slate-100 mt-1">—</div></div>
+      <div class="card p-4"><div class="text-[11px] text-slate-500">Avg coverage</div><div id="kpi-cov" class="text-2xl font-bold text-slate-100 mt-1">—</div></div>
+    </div>
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-5 mb-5">
+      <div class="card p-4"><h2 class="text-sm font-semibold text-slate-300 mb-3">Agent status (generators)</h2><div id="agent-grid" class="space-y-2"></div></div>
+      <div class="card p-4"><h2 class="text-sm font-semibold text-slate-300 mb-3">Integrations</h2><div id="integrations" class="space-y-2 text-sm"></div></div>
+    </div>
+  </div>
+
+  <!-- ===== SETTINGS TAB (AI reasoning backend) ===== -->
+  <div id="tab-settings" class="tabpanel hidden">
+    <div class="card p-5 mb-5">
+      <h2 class="text-sm font-semibold text-slate-300 mb-1">AI analysis backend</h2>
+      <p class="text-[12px] text-slate-500 mb-4">Chooses what writes the <b>Analysis &amp; Mitigation</b> narrative
+        ("how it was exploited / how to stop it"). The deterministic knowledge-base analysis always runs; an AI
+        backend only adds the written narrative, and only when <b>Explain</b> is on for a run. Both backends run
+        under your own interactive subscription sign-in — no API key.</p>
+
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-4">
+        <label class="md:col-span-1"><span class="lbl">Backend</span>
+          <select id="set-backend" class="inp" onchange="backendChange()">
+            <option value="none">none — KB only (no AI)</option>
+            <option value="claude_code">Claude Code (claude CLI)</option>
+            <option value="codex">ChatGPT Codex (codex CLI)</option>
+          </select></label>
+        <label class="md:col-span-1"><span class="lbl">Narrative timeout (s)</span>
+          <input id="set-timeout" type="number" min="5" class="inp" value="120"/></label>
+        <label class="md:col-span-1 flex items-end gap-2 pb-1">
+          <input id="set-explain" type="checkbox" class="w-4 h-4"/>
+          <span class="text-[13px] text-slate-300">Run narrative by default</span></label>
+      </div>
+
+      <!-- Claude pane -->
+      <div id="pane-claude_code" class="backend-pane card bg-[#0b1220] p-4 mb-3 hidden">
+        <div class="flex items-center justify-between mb-3">
+          <div class="text-[13px] font-medium text-slate-200">Claude Code</div>
+          <span id="status-claude_code" class="badge b-SKIPPED">checking…</span>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
+          <label><span class="lbl">CLI command</span><input id="set-claude_cli" class="inp" placeholder="claude"/></label>
+          <label><span class="lbl">Model · simple</span><input id="set-model_simple" class="inp" placeholder="haiku"/></label>
+          <label><span class="lbl">Model · moderate</span><input id="set-model_moderate" class="inp" placeholder="sonnet"/></label>
+          <label><span class="lbl">Model · complex</span><input id="set-model_complex" class="inp" placeholder="opus"/></label>
+        </div>
+        <p class="text-[11px] text-slate-500 mt-3">Sign in once on the appliance: <code class="text-slate-400">claude login</code> (Pro/Max).
+          Models accept aliases (haiku/sonnet/opus/fable) or full model IDs. Simpler attacks use the cheaper tier.</p>
+      </div>
+
+      <!-- Codex pane -->
+      <div id="pane-codex" class="backend-pane card bg-[#0b1220] p-4 mb-3 hidden">
+        <div class="flex items-center justify-between mb-3">
+          <div class="text-[13px] font-medium text-slate-200">ChatGPT Codex</div>
+          <span id="status-codex" class="badge b-SKIPPED">checking…</span>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
+          <label><span class="lbl">CLI command</span><input id="set-codex_cli" class="inp" placeholder="codex"/></label>
+          <label><span class="lbl">Model · simple</span><input id="set-codex_model_simple" class="inp" placeholder="(codex default)"/></label>
+          <label><span class="lbl">Model · moderate</span><input id="set-codex_model_moderate" class="inp" placeholder="(codex default)"/></label>
+          <label><span class="lbl">Model · complex</span><input id="set-codex_model_complex" class="inp" placeholder="(codex default)"/></label>
+        </div>
+        <p class="text-[11px] text-slate-500 mt-3">Sign in once on the appliance: <code class="text-slate-400">codex login</code> (ChatGPT Plus/Pro).
+          Leave model fields blank to let Codex pick its default, or set e.g. <code class="text-slate-400">gpt-5-codex</code>.
+          Runs as <code class="text-slate-400">codex exec</code>, read-only sandbox, no repo writes.</p>
+      </div>
+
+      <div id="pane-none" class="backend-pane text-[12px] text-slate-500 mb-3 hidden">
+        No AI backend — the Analysis block shows the deterministic KB exploitation path and framework-mapped
+        mitigations only. Pick Claude or Codex above to add a written narrative.
+      </div>
+
+      <div class="flex items-center gap-3 mt-4">
+        <button id="set-save" onclick="saveSettings()" class="bg-[#132033] hover:bg-[#1b2d47] text-sky-300 text-sm px-4 py-2 rounded-md border border-[#2b5c86]">Save &amp; apply</button>
+        <button onclick="loadSettings()" class="text-slate-400 hover:text-slate-200 text-sm px-3 py-2 rounded-md border border-[#27354a]">Reload</button>
+        <span id="set-note" class="text-[12px] text-slate-500"></span>
+      </div>
+      <p id="set-envpath" class="text-[11px] text-slate-600 mt-3"></p>
+    </div>
+  </div>
+
+  <!-- ===== SHARED RUN OUTPUT (simulate + pcap) ===== -->
+  <div id="run-output">
+    <div class="card p-4 mb-5">
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="text-sm font-semibold text-slate-300">Live pipeline <span id="active-scenario" class="text-xs text-sky-400 ml-2"></span></h2>
+        <span id="run-id" class="text-[11px] text-slate-500"></span>
+      </div>
+      <div class="flex gap-2 mb-4">
+        <div class="stage" data-stage="FRAME">FRAME</div><div class="stage" data-stage="ENRICH">ENRICH</div>
+        <div class="stage" data-stage="EXECUTE">EXECUTE</div><div class="stage" data-stage="SCORE">SCORE</div>
+        <div class="stage" data-stage="ANALYZE">ANALYZE</div><div class="stage" data-stage="LOG">LOG</div>
+      </div>
+      <div id="log" class="log card bg-[#070b11] p-3 h-40 overflow-y-auto"></div>
+    </div>
+    <div class="card p-4 mb-5">
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="text-sm font-semibold text-slate-300">Coverage scorecard</h2>
+        <div class="flex items-center gap-3">
+          <div class="w-40 h-2 bg-[#0b1220] rounded-full overflow-hidden"><div id="cov-bar" class="h-full bg-gradient-to-r from-emerald-500 to-sky-400" style="width:0%"></div></div>
+          <span id="cov-pct" class="text-sm font-bold text-slate-200">—</span>
+        </div>
+      </div>
+      <table class="w-full text-sm"><thead><tr class="text-[11px] text-slate-500 text-left border-b border-[#1e2a3a]">
+        <th class="pb-2">Scenario</th><th class="pb-2">ATT&CK</th><th class="pb-2">Fire</th><th class="pb-2">Outcome</th><th class="pb-2 text-right">Latency</th><th class="pb-2 pl-3">Detections</th>
+      </tr></thead><tbody id="scorecard"></tbody></table>
+    </div>
+    <div class="card p-4 mb-5">
+      <h2 class="text-sm font-semibold text-slate-300 mb-3">Analysis &amp; Mitigation <span class="text-[11px] font-normal text-slate-500 ml-1">how the target was exposed, and how to fix it</span></h2>
+      <div id="analysis" class="space-y-3 text-sm"><div class="text-slate-600 text-xs">Run a scenario to see its exploitation path and mitigations.</div></div>
+    </div>
+    <div class="card p-4"><h2 class="text-sm font-semibold text-slate-300 mb-3">Recent runs</h2><div id="history" class="text-xs text-slate-400 space-y-1"></div></div>
+  </div>
+</div>
+
+<script>
+const STAGES = ["FRAME","ENRICH","EXECUTE","SCORE","ANALYZE","LOG"];
+let ws = null, rows = {}, analyses = {};
+function el(id){ return document.getElementById(id); }
+
+function switchTab(name){
+  document.querySelectorAll(".tab").forEach(t=>t.classList.toggle("on", t.dataset.tab===name));
+  document.querySelectorAll(".tabpanel").forEach(p=>p.classList.add("hidden"));
+  el("tab-"+name).classList.remove("hidden");
+  const showOutput = (name==="simulate"||name==="pcap");
+  el("run-output").classList.toggle("hidden", !showOutput);
+  if(name==="coverage") loadCoverage();
+  if(name==="stats") loadStats();
+  if(name==="settings") loadSettings();
+}
+function pcapModeChange(){
+  const m = el("pcap-mode").value;
+  el("pcap-ep-src").classList.toggle("hidden", m!=="endpoints");
+  el("pcap-pnat-wrap").classList.toggle("hidden", m!=="pnat");
+}
+
+async function loadConfig(){
+  const d = await (await fetch("/api/doctor")).json();
+  const vectra = d.vectra_mock ? "Vectra: MOCK" : (d.vectra_configured ? "Vectra: live" : "Vectra: off");
+  const vcls = d.vectra_mock ? "text-sky-400 border-sky-800" : (d.vectra_configured ? "text-emerald-400 border-emerald-800" : "text-slate-500");
+  const ready = Object.values(d.generators).filter(g=>g.ready).length, total = Object.keys(d.generators).length;
+  const llm = d.llm_backend==="none" ? "LLM: off" : `LLM: ${d.llm_backend}${d.llm_ready?'':' (unavailable)'}`;
+  const lcls = d.llm_backend==="none" ? "text-slate-500" : (d.llm_ready ? "text-violet-300 border-violet-800" : "text-amber-400 border-amber-800");
+  el("config-pills").innerHTML =
+    `<span class="pill">egress: <b class="text-slate-200">${d.egress_mode}</b></span>`+
+    `<span class="pill ${d.dry_run?'text-amber-400 border-amber-800':''}">dry_run: ${d.dry_run}</span>`+
+    `<span class="pill ${vcls}">${vectra}</span>`+
+    `<span class="pill">generators: ${ready}/${total}</span>`+
+    `<span class="pill ${lcls}" title="${d.llm_info||''}">${llm}</span>`;
+}
+
+async function loadScenarios(){
+  const d = await (await fetch("/api/scenarios")).json();
+  el("scenario-list").innerHTML = d.scenarios.map(s=>`
+    <div class="card bg-[#0b1220] p-3 flex items-start justify-between gap-2">
+      <div class="min-w-0"><div class="text-sm font-medium text-slate-200 truncate">${s.name}</div>
+        <div class="text-[11px] text-slate-500">${s.technique} · ${s.generator} · ${s.target} → ${(s.expected_detections||[]).join(", ")}</div></div>
+      <button onclick="fireOne('${s.id}')" class="shrink-0 bg-[#132033] hover:bg-[#1b2d47] text-sky-300 text-xs px-3 py-1.5 rounded-md border border-[#2b5c86]">Fire</button>
+    </div>`).join("");
+}
+
+async function loadHistory(){
+  const d = await (await fetch("/api/runs")).json();
+  el("history").innerHTML = d.runs.length ? d.runs.map(r=>`
+    <div class="flex items-center justify-between"><span class="text-slate-500">${r.run_id}</span>
+      <span>cov <b class="text-slate-200">${r.coverage_pct}%</b> · ${r.hits}/${r.total} hit</span></div>`).join("")
+    : '<span class="text-slate-600">no runs yet</span>';
+}
+
+async function loadCoverage(){
+  const d = await (await fetch("/api/coverage")).json();
+  const s = d.summary;
+  el("cov-summary").innerHTML =
+    `<span class="text-emerald-400 font-semibold">▶ ${s.fire_now} ready to fire now</span> · `+
+    `${s.with_scenario}/${s.total} have a scenario · `+
+    `<span class="st-covered">●${s.by_status.covered}</span>/<span class="st-tool">○${s.by_status.tool}</span>/`+
+    `<span class="st-pcap">◆${s.by_status.pcap}</span>/<span class="st-behavioral">–${s.by_status.behavioral}</span> · `+
+    `${s.reachable_pct}% reachable`;
+  el("cov-legend").innerHTML =
+    `<span class="text-emerald-400">▶ Fire</span> = scenario shipped &amp; tool installed, fire it right here &nbsp;·&nbsp; `+
+    `<span class="st-tool">install-tool</span> = add the tool (see installer) and it lights up &nbsp;·&nbsp; `+
+    `<span class="st-pcap">pcap</span> = upload a capture on the PCAP Replay tab &nbsp;·&nbsp; `+
+    `<span class="st-behavioral">behavioral</span> = needs a learned baseline (not single-shot)`;
+  const cats = {}; d.entries.forEach(e=>{ (cats[e.category]=cats[e.category]||[]).push(e); });
+  const glyph = {covered:"●",tool:"○",pcap:"◆",behavioral:"–"};
+  let html="";
+  for(const cat of ["C2","Recon","Lateral","Exfil"]){
+    if(!cats[cat]) continue;
+    html += `<div class="mt-3 mb-1 text-xs font-semibold text-slate-400">${cat}</div>`;
+    html += '<div class="space-y-1">'+cats[cat].map(e=>{
+      let action;
+      if(e.ready_now) action=`<button onclick="fireOne('${e.scenario_id}');switchTab('simulate')" class="bg-[#0e2e1e] hover:bg-[#153d28] text-emerald-300 text-[11px] px-2.5 py-1 rounded border border-emerald-800">▶ Fire</button>`;
+      else if(e.has_scenario && !e.generator_ready) action=`<span class="st-tool text-[11px]" title="scenario ready — install the tool">install tool</span>`;
+      else if(e.status==="pcap") action=`<span class="st-pcap text-[11px]">needs pcap</span>`;
+      else if(e.status==="behavioral") action=`<span class="st-behavioral text-[11px]">baseline</span>`;
+      else action=`<span class="text-slate-600 text-[11px]">—</span>`;
+      return `<div class="flex items-center gap-2 text-[12px]">
+        <span class="st-${e.status}" style="width:14px">${glyph[e.status]}</span>
+        <span class="text-slate-200" style="min-width:230px">${e.name}${e.has_scenario?'':' <span class=\"text-slate-600\" title=\"no scenario yet\">·</span>'}</span>
+        <span class="text-slate-600" style="min-width:84px">${e.attack}</span>
+        <span class="text-slate-500" style="min-width:104px">${e.generator}${e.generator_ready?' ✓':''}</span>
+        <span class="text-slate-500 flex-1">${e.how}</span>
+        <span class="shrink-0 text-right" style="min-width:78px">${action}</span>
+      </div>`;}).join("")+'</div>';
+  }
+  el("coverage-body").innerHTML = html;
+}
+
+async function loadStats(){
+  const d = await (await fetch("/api/stats")).json();
+  el("kpi-agents").textContent = `${d.ready_count}/${d.agent_count}`;
+  el("kpi-runs").textContent = d.runs.total;
+  el("kpi-cov").textContent = d.runs.total ? d.runs.avg_coverage+"%" : "—";
+  el("agent-grid").innerHTML = Object.entries(d.agents).map(([k,a])=>`
+    <div class="flex items-center justify-between card bg-[#0b1220] px-3 py-2">
+      <div><span class="text-sm text-slate-200">${k}</span> <span class="text-[11px] text-slate-500">${a.label}</span></div>
+      <span class="badge ${a.ready?'b-FIRED':'b-SKIPPED'}">${a.ready?'READY':'unavailable'}</span>
+    </div>`).join("");
+  const v=d.vectra, l=d.llm;
+  el("integrations").innerHTML =
+    `<div class="flex justify-between"><span class="text-slate-400">Vectra collector</span><span class="badge ${v.configured?'b-FIRED':'b-SKIPPED'}">${v.mock?'MOCK':(v.configured?'configured':'off')}</span></div>`+
+    `<div class="flex justify-between"><span class="text-slate-400">LLM backend</span><span class="badge ${l.ready&&l.backend!=='none'?'b-FIRED':'b-SKIPPED'}">${l.backend}</span></div>`+
+    `<div class="text-[11px] text-slate-500">model tiers: ${l.tiers.simple} / ${l.tiers.moderate} / ${l.tiers.complex}</div>`+
+    `<div class="flex justify-between mt-1"><span class="text-slate-400">Egress mode</span><span class="text-slate-200">${d.egress_mode}</span></div>`+
+    `<div class="text-[11px] text-slate-500">lab scopes: ${d.lab_scopes.join(", ")}</div>`+
+    `<div class="text-[11px] text-slate-500">scenarios: ${d.scenario_count}</div>`;
+}
+
+// ---- settings (AI backend) ----
+function backendChange(){
+  const b = el("set-backend").value;
+  document.querySelectorAll(".backend-pane").forEach(p=>p.classList.add("hidden"));
+  const pane = el("pane-"+b); if(pane) pane.classList.remove("hidden");
+}
+function paintBackendStatus(backends){
+  for(const k of ["claude_code","codex"]){
+    const span = el("status-"+k); if(!span||!backends||!backends[k]) continue;
+    const r = backends[k];
+    span.className = "badge "+(r.ready?"b-FIRED":"b-SKIPPED");
+    span.textContent = r.ready ? "detected" : "not found";
+    span.title = r.info||"";
+  }
+}
+async function loadSettings(){
+  const d = await (await fetch("/api/settings")).json();
+  el("set-backend").value = d.llm_backend;
+  el("set-timeout").value = d.llm_timeout;
+  el("set-explain").checked = !!d.explain_default;
+  el("set-claude_cli").value = d.claude_cli||"";
+  el("set-model_simple").value = d.model_simple||"";
+  el("set-model_moderate").value = d.model_moderate||"";
+  el("set-model_complex").value = d.model_complex||"";
+  el("set-codex_cli").value = d.codex_cli||"";
+  el("set-codex_model_simple").value = d.codex_model_simple||"";
+  el("set-codex_model_moderate").value = d.codex_model_moderate||"";
+  el("set-codex_model_complex").value = d.codex_model_complex||"";
+  el("set-envpath").textContent = d.env_file ? ("Saved to "+d.env_file+" (persists across restart; applied live).") : "";
+  paintBackendStatus(d.backends);
+  backendChange();
+}
+async function saveSettings(){
+  const body = {
+    llm_backend: el("set-backend").value,
+    llm_timeout: parseInt(el("set-timeout").value||"120"),
+    explain_default: el("set-explain").checked,
+    claude_cli: el("set-claude_cli").value.trim(),
+    model_simple: el("set-model_simple").value.trim(),
+    model_moderate: el("set-model_moderate").value.trim(),
+    model_complex: el("set-model_complex").value.trim(),
+    codex_cli: el("set-codex_cli").value.trim(),
+    codex_model_simple: el("set-codex_model_simple").value.trim(),
+    codex_model_moderate: el("set-codex_model_moderate").value.trim(),
+    codex_model_complex: el("set-codex_model_complex").value.trim(),
+  };
+  const note = el("set-note"); note.className="text-[12px] text-slate-500"; note.textContent="Saving…";
+  const r = await (await fetch("/api/settings",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})).json();
+  if(r.error){ note.className="text-[12px] text-rose-400"; note.textContent=r.error; return; }
+  paintBackendStatus(r.backends);
+  if(r.llm_backend==="none"){ note.className="text-[12px] text-emerald-400"; note.textContent="Saved — KB-only analysis (no AI backend)."; }
+  else if(r.active_backend_ready){ note.className="text-[12px] text-emerald-400"; note.textContent=`Saved — ${r.llm_backend} active and detected.`; }
+  else { note.className="text-[12px] text-amber-400"; note.textContent=`Saved — but ${r.llm_backend} CLI not found: ${r.active_backend_info}. Install/login on the appliance.`; }
+  loadConfig();
+}
+
+// ---- run output (shared) ----
+function resetStages(){ document.querySelectorAll(".stage").forEach(s=>s.classList.remove("active","done")); }
+function lightStage(stage){ const i=STAGES.indexOf(stage);
+  document.querySelectorAll(".stage").forEach(s=>{ const j=STAGES.indexOf(s.dataset.stage);
+    s.classList.toggle("active", j===i); s.classList.toggle("done", j<i); }); }
+function logLine(stage,sid,msg){ const d=document.createElement("div");
+  d.innerHTML=`<span class="s">[${stage}]</span> <span class="text-slate-500">${sid}</span> ${msg}`;
+  const log=el("log"); log.appendChild(d); log.scrollTop=log.scrollHeight; }
+function upsertRow(res){ const f=res.fire||{}; const dets=(res.matched_detections||[]).map(x=>x.detection_type);
+  const lat=res.detection_latency_s!=null?res.detection_latency_s+"s":"—";
+  rows[res.scenario_id]=`<tr class="border-b border-[#131c28]">
+    <td class="py-2 pr-2 text-slate-200">${res.scenario_name}</td><td class="py-2 pr-2 text-slate-500 text-xs">${res.technique||""}</td>
+    <td class="py-2 pr-2"><span class="badge b-${f.status}">${f.status||""}</span></td>
+    <td class="py-2 pr-2"><span class="badge b-${res.outcome}">${res.outcome}</span></td>
+    <td class="py-2 text-right tabular-nums">${lat}</td><td class="py-2 pl-3 text-xs text-slate-400">${dets.join(", ")||"—"}</td></tr>`;
+  el("scorecard").innerHTML=Object.values(rows).join(""); }
+function renderAnalysis(res){ const a=res.analysis; if(!a) return;
+  const mits=(a.mitigations||[]).map(m=>`<li class="mt-1"><span class="text-slate-200">${m.control}</span> <span class="text-slate-400">— ${m.detail}</span><div class="text-[10px] text-violet-300/80 mt-0.5">${(m.frameworks||[]).join(" · ")}</div></li>`).join("");
+  const beLabel = a.narrative_backend==="codex" ? "Codex" : (a.narrative_backend==="claude_code" ? "Claude" : "AI");
+  let narr=""; if(a.narrative){ narr=`<div class="mt-2 p-2 rounded bg-[#120f1e] border border-violet-900/60 text-slate-300 text-[13px] whitespace-pre-wrap">${a.narrative}<div class="text-[10px] text-violet-400/70 mt-1">— ${beLabel} ${a.narrative_model||""}</div></div>`; }
+  else if(a.narrative_detail){ narr=`<div class="mt-2 text-[11px] text-slate-500">${beLabel} narrative off: ${a.narrative_detail}</div>`; }
+  analyses[res.scenario_id]=`<div class="card bg-[#0b1220] p-3">
+    <div class="flex items-center justify-between"><div class="text-sm font-medium text-slate-200">${res.scenario_name} <span class="text-[11px] text-slate-500">${a.technique} · ${a.tactic}</span></div><span class="badge b-${res.outcome}">${res.outcome}</span></div>
+    <div class="mt-2 text-[13px]"><span class="text-rose-300 font-medium">How it was exploited:</span> <span class="text-slate-400">${a.how_exploited}</span></div>${narr}
+    <div class="mt-2 text-[13px]"><span class="text-emerald-300 font-medium">Mitigations:</span><ul class="list-disc list-inside text-[12px] text-slate-400">${mits}</ul></div></div>`;
+  el("analysis").innerHTML=Object.values(analyses).join(""); }
+
+function startRun(run_id){ rows={}; analyses={}; el("scorecard").innerHTML=""; el("log").innerHTML="";
+  el("analysis").innerHTML='<div class="text-slate-600 text-xs">Running…</div>';
+  el("cov-bar").style.width="0%"; el("cov-pct").textContent="—"; resetStages();
+  el("run-id").textContent="run "+run_id;
+  if(ws){ try{ws.close();}catch(e){} }
+  const proto=location.protocol==="https:"?"wss":"ws";
+  ws=new WebSocket(`${proto}://${location.host}/ws/runs/${run_id}`);
+  ws.onmessage=ev=>handleFrame(JSON.parse(ev.data)); }
+function handleFrame(fr){
+  if(fr.type==="event"){ el("active-scenario").textContent=fr.scenario_id; if(STAGES.includes(fr.stage)) lightStage(fr.stage); logLine(fr.stage,fr.scenario_id,fr.message); }
+  else if(fr.type==="result"){ lightStage("LOG"); document.querySelectorAll(".stage").forEach(s=>s.classList.add("done")); upsertRow(fr.result); renderAnalysis(fr.result); }
+  else if(fr.type==="done"){ const c=fr.scorecard; el("cov-bar").style.width=c.coverage_pct+"%"; el("cov-pct").textContent=c.coverage_pct+"%"; el("active-scenario").textContent=""; loadHistory(); } }
+
+// ---- fire actions ----
+function dwellVal(){ const v=el("dwell").value; return v===""?null:parseInt(v); }
+function explainVal(){ return el("explain").checked; }
+function simOverrides(){ return {target: el("ov-dest").value.trim()||null, source_ip: el("ov-src").value.trim()||null}; }
+async function fire(body){ const r=await (await fetch("/api/run",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})).json(); if(r.run_id) startRun(r.run_id); else alert(r.error||"run failed"); }
+async function fireCustom(body){ const r=await (await fetch("/api/run_custom",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})).json(); if(r.run_id) startRun(r.run_id); else alert(r.error||"run failed"); }
+function fireOne(id){ const o=simOverrides(); fire({scenario_ids:[id], dwell:dwellVal(), explain:explainVal(), target:o.target, source_ip:o.source_ip}); }
+el("fire-all").onclick=()=>{ const o=simOverrides(); fire({all:true, dwell:dwellVal(), explain:explainVal(), target:o.target, source_ip:o.source_ip}); };
+
+async function firePcap(){
+  const f=el("pcap-file").files[0];
+  if(!f){ el("pcap-note").textContent="Choose a PCAP file first."; return; }
+  el("pcap-note").textContent="Uploading "+f.name+"…";
+  const fd=new FormData(); fd.append("file", f);
+  const up=await (await fetch("/api/upload_pcap",{method:"POST",body:fd})).json();
+  if(!up.path){ el("pcap-note").textContent="Upload failed."; return; }
+  const mode=el("pcap-mode").value;
+  const params={pcap:up.path, mode};
+  if(el("pcap-iface").value.trim()) params.iface=el("pcap-iface").value.trim();
+  let target="";
+  if(mode==="endpoints"){ params.new_src=el("pcap-src").value.trim(); target=el("pcap-dst").value.trim(); }
+  else { params.pnat=el("pcap-pnat").value.split(",").map(s=>s.trim()).filter(Boolean); target=params.pnat.length?params.pnat[0].split(":")[1].split("/")[0]:""; }
+  el("pcap-note").textContent="Uploaded "+up.name+" ("+up.size+" bytes) — re-originating…";
+  fireCustom({name:"PCAP: "+up.name, generator:"pcap_reorigin", technique:"T1105", target, params, dwell:dwellVal(), explain:false});
+  switchTab("pcap");
+}
+
+loadConfig(); loadScenarios(); loadHistory();
+</script>
+</body>
+</html>

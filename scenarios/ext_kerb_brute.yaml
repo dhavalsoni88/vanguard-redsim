@@ -1,0 +1,16 @@
+# Extended coverage scenario — edit creds/target to your lab, then Fire.
+# Drives an established tool; runs only against REDSIM_LAB_SCOPES.
+id: ext-kerb-brute
+name: Kerberos brute-sweep (kerbrute spray)
+technique: T1110
+generator: external_tool
+target: 192.168.20.30
+description: kerbrute password spray.
+params:
+  command: "kerbrute passwordspray -d lab.local --dc {target} users.txt Lab123!"
+  label: kerbrute
+  max_seconds: 150
+expected_detections: ["Kerberos Brute-Sweep"]
+dwell_seconds: 90
+complexity: moderate
+tags: [extended]

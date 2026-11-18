@@ -1,0 +1,22 @@
+id: pcap-reorigin-redteam
+name: Replay customer red-team PCAP (re-originated)
+technique: T1071
+generator: pcap_reorigin
+target: 192.168.20.55
+description: >
+  Re-originate a customer-supplied red-team capture onto lab IPs, then replay. Set
+  'pcap' to the customer file and 'iface' to your sensor-mirrored lab interface.
+  mode=endpoints collapses to new_src -> target (simplest). Use mode=pnat with
+  'pnat' range maps to preserve multi-host structure.
+params:
+  pcap: /path/to/customer_redteam.pcap
+  mode: endpoints
+  new_src: 192.168.20.77
+  iface: eth1
+  mbps: 10
+  loop: 1
+  max_seconds: 300
+expected_detections: [Threat Intelligence Match]
+dwell_seconds: 120
+complexity: moderate
+tags: [pcap, customer, demo]

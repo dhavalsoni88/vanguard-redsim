@@ -1,0 +1,21 @@
+id: exfil-smash-grab
+name: Data exfiltration (smash-and-grab + DNS tunnel)
+technique: T1048
+generator: flightsim
+target: 192.168.20.9
+description: >
+  Produces large-volume outbound and DNS-tunnel-pattern traffic via flightsim to
+  exercise the NDR exfiltration detections (Data Smuggler / Smash and Grab /
+  Hidden DNS Tunnel). Pattern only; no real data leaves a host.
+params:
+  module: tunnel-dns
+  fast: true
+  extra: ["--sink", "192.168.20.9"]
+  max_seconds: 180
+expected_detections:
+  - Data Smuggler
+  - Smash and Grab
+  - Hidden DNS Tunnel
+dwell_seconds: 120
+tags: [exfiltration, demo]
+complexity: complex

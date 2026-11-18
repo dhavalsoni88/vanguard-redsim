@@ -1,0 +1,13 @@
+# RDP reconnaissance — nmap rdp-ntlm-info against a lab host.
+id: rdp-recon
+name: RDP Recon (nmap rdp-ntlm-info)
+technique: T1018
+generator: nmap
+target: 192.168.20.30
+description: Fingerprints RDP via nmap rdp-ntlm-info to exercise the RDP Recon detection.
+params:
+  profile: rdp_recon
+expected_detections: ["RDP Recon"]
+dwell_seconds: 60
+complexity: simple
+tags: [recon, extended]

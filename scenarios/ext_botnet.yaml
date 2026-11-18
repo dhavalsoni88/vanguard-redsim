@@ -1,0 +1,16 @@
+# Extended coverage scenario — edit the sink/target to your lab, then Fire.
+id: ext-botnet
+name: Botnet activity (flightsim spambot)
+technique: T1110
+generator: flightsim
+target: 192.168.20.9
+description: Spambot/botnet beaconing for the Botnet Activity detection.
+params:
+  module: spambot
+  fast: true
+  extra: ["--sink", "192.168.20.9"]
+  max_seconds: 180
+expected_detections: ["Botnet Activity"]
+dwell_seconds: 90
+complexity: moderate
+tags: [extended]

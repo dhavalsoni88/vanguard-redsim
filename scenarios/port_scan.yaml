@@ -1,0 +1,14 @@
+id: port-scan-host
+name: Suspicious Port Scan
+technique: T1046
+generator: nmap
+target: 192.168.20.55
+description: Many-port scan of a single lab host to exercise the NDR port-scan detection.
+params:
+  profile: port_scan
+  ports: 1-1024
+  max_seconds: 120
+expected_detections: [Suspicious Port Scan]
+dwell_seconds: 60
+complexity: simple
+tags: [recon, demo]

@@ -1,0 +1,89 @@
+"""
+Generic external-tool generator.
+
+Runs an allowlisted command the lab operator supplies, with the lab target
+substituted in — the extension point for the established offensive-security tools
+a purple-team lab already has installed (Impacket's GetUserSPNs / ntlmrelayx /
+wmiexec / secretsdump, CrackMapExec / NetExec, kerbrute, sqlmap, hping3, …). The
+tool itself is whatever the operator names; this adapter adds target substitution,
+allowlist enforcement, and the dry-run / graceful-missing behavior of the bench.
+
+It authors no exploit logic of its own — it orchestrates tools the operator chose
+and installed, constrained to allowlisted lab targets.
+
+params:
+  command     : command template (required). {target} and {ip} are substituted.
+                e.g. "GetUserSPNs.py lab.local/svc:Pass -dc-ip {target} -request"
+  label       : friendly name for the tool (optional)
+  needs_target: allowlist-check scenario.target (default true)
+  max_seconds : timeout (default 240)
+"""
+from __future__ import annotations
+
+import shlex
+import time
+from typing import List, Tuple
+
+from ..models import FireResult, FireStatus, Scenario
+from .base import Generator
+
+
+class ExternalToolGenerator(Generator):
+    key = "external_tool"
+    label = "external tool (operator-supplied)"
+
+    def tool_available(self):
+        # Availability is per-scenario (depends on the command); report generic readiness.
+        return True, "resolves the tool from each scenario's command"
+
+    def _tool_binary(self, scenario: Scenario) -> str:
+        cmd = scenario.params.get("command", "")
+        toks = shlex.split(cmd) if cmd else []
+        return toks[0] if toks else ""
+
+    def precheck(self, scenario: Scenario) -> Tuple[bool, str]:
+        if not scenario.params.get("command"):
+            return False, "params.command is required"
+        if scenario.params.get("needs_target", True):
+            if not scenario.target:
+                return False, "scenario.target required (set needs_target: false to skip)"
+            chk = self.inventory.check_scope(scenario.target)
+            if not chk.ok:
+                return False, chk.reason
+            return True, chk.resolved_ip or scenario.target
+        return True, "no target check"
+
+    def _build_cmd(self, scenario: Scenario) -> List[str]:
+        template = scenario.params["command"]
+        src = str(scenario.params.get("source_ip", ""))
+        rendered = (template
+                    .replace("{target}", scenario.target or "")
+                    .replace("{ip}", scenario.target or "")
+                    .replace("{source_ip}", src))
+        return shlex.split(rendered)
+
+    def fire(self, scenario: Scenario) -> FireResult:
+        started = time.time()
+        ok, info = self.precheck(scenario)
+        if not ok:
+            return self._skipped(scenario, info, started)
+
+        cmd = self._build_cmd(scenario)
+        cmd_str = " ".join(cmd)
+        binary = cmd[0] if cmd else ""
+
+        if self.settings.dry_run:
+            return self._simulated(scenario, cmd_str, "global dry_run", started)
+
+        if binary and not self._which(binary):
+            return self._simulated(scenario, cmd_str, f"'{binary}' not found on PATH", started)
+
+        rc, out = self._run(cmd, timeout=int(scenario.params.get("max_seconds", 240)))
+        if rc == 127:
+            return self._simulated(scenario, cmd_str, f"'{binary}' not found at runtime", started)
+        return FireResult(
+            status=FireStatus.FIRED if rc == 0 else FireStatus.FIRED,  # ran => traffic emitted
+            generator=self.key, target=scenario.target,
+            started_at=started, ended_at=time.time(), command=cmd_str,
+            detail=f"{binary} rc={rc}", stdout_tail=out[-1500:],
+        )

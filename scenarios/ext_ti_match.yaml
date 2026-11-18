@@ -1,0 +1,16 @@
+# Extended coverage scenario — edit creds/target to your lab, then Fire.
+# Drives an established tool; runs only against REDSIM_LAB_SCOPES.
+id: ext-ti-match
+name: Threat Intelligence match
+technique: T1071
+generator: external_tool
+target: 192.168.20.9
+description: Connects to a host you've flagged as a TI indicator in the lab.
+params:
+  command: "curl -s -o /dev/null http://{target}/"
+  label: curl
+  max_seconds: 150
+expected_detections: ["Threat Intelligence Match", "Vectra Threat Intelligence Match"]
+dwell_seconds: 90
+complexity: simple
+tags: [extended]

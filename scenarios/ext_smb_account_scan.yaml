@@ -1,0 +1,16 @@
+# Extended coverage scenario — edit creds/target to your lab, then Fire.
+# Drives an established tool; runs only against REDSIM_LAB_SCOPES.
+id: ext-smb-account-scan
+name: SMB account scan (NetExec)
+technique: T1087
+generator: external_tool
+target: 192.168.20.30
+description: NetExec SMB user enumeration.
+params:
+  command: "nxc smb {target} -u admin -p Lab123! --users"
+  label: netexec
+  max_seconds: 150
+expected_detections: ["SMB Account Scan"]
+dwell_seconds: 90
+complexity: moderate
+tags: [extended]

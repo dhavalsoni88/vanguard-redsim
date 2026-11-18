@@ -1,0 +1,453 @@
+"""
+Vanguard-RedSim web console — FastAPI server.
+
+Serves a dark single-page console, exposes a small REST API, and streams the
+orchestrator's Febel-5 stage events over a WebSocket so the UI can show the live
+pipeline and a coverage scorecard.
+
+The orchestrator runs synchronously (it sleeps during dwell), so a run is executed
+in a worker thread via asyncio.to_thread; the event sink hands frames back to the
+event loop with call_soon_threadsafe and the broadcaster fans them out to every
+subscribed WebSocket, replaying history to late joiners.
+
+Run:  uvicorn web.server:app --host 0.0.0.0 --port 8077
+  or: python cli.py serve
+"""
+from __future__ import annotations
+
+import asyncio
+import os
+import time
+import uuid
+from dataclasses import replace
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Set
+
+from fastapi import FastAPI, File, UploadFile, WebSocket, WebSocketDisconnect
+from fastapi.responses import HTMLResponse
+from pydantic import BaseModel
+
+from config import get_settings, apply_env_updates, reload_settings
+from harness import coverage as coverage_map
+from harness.scenarios import load_scenarios
+from harness.orchestrator import Orchestrator
+from harness.store import RunStore
+from harness.inventory import LabInventory
+from harness.generators import build_registry
+from harness.models import RunScoreCard, Scenario
+
+BASE = Path(__file__).resolve().parent
+SCEN_DIR = BASE.parent / "scenarios"
+
+app = FastAPI(title="Vanguard-RedSim Console")
+
+_loop: Optional[asyncio.AbstractEventLoop] = None
+
+
+class Broadcaster:
+    """In-memory pub/sub with per-run history replay."""
+
+    def __init__(self) -> None:
+        self.subs: Dict[str, Set[asyncio.Queue]] = {}
+        self.history: Dict[str, List[dict]] = {}
+
+    def register(self, run_id: str) -> asyncio.Queue:
+        q: asyncio.Queue = asyncio.Queue()
+        self.subs.setdefault(run_id, set()).add(q)
+        for frame in self.history.get(run_id, []):
+            q.put_nowait(frame)
+        return q
+
+    def unregister(self, run_id: str, q: asyncio.Queue) -> None:
+        self.subs.get(run_id, set()).discard(q)
+
+    def publish(self, run_id: str, frame: dict) -> None:
+        self.history.setdefault(run_id, []).append(frame)
+        for q in list(self.subs.get(run_id, set())):
+            q.put_nowait(frame)
+
+    def publish_threadsafe(self, run_id: str, frame: dict) -> None:
+        if _loop is not None:
+            _loop.call_soon_threadsafe(self.publish, run_id, frame)
+        else:  # pragma: no cover
+            self.publish(run_id, frame)
+
+
+bc = Broadcaster()
+
+
+@app.on_event("startup")
+async def _startup() -> None:
+    global _loop
+    _loop = asyncio.get_running_loop()
+
+
+# ----------------------------- REST -----------------------------
+@app.get("/", response_class=HTMLResponse)
+async def index() -> str:
+    return (BASE / "templates" / "index.html").read_text(encoding="utf-8")
+
+
+@app.get("/api/scenarios")
+async def api_scenarios() -> dict:
+    scens = load_scenarios(SCEN_DIR)
+    return {
+        "scenarios": [
+            {
+                "id": s.id, "name": s.name, "technique": s.technique,
+                "generator": s.generator, "target": s.target,
+                "expected_detections": s.expected_detections, "tags": s.tags,
+                "description": s.description,
+            }
+            for s in scens.values()
+        ]
+    }
+
+
+@app.get("/api/doctor")
+async def api_doctor() -> dict:
+    s = get_settings()
+    inv = LabInventory(s.scopes_list, s.egress_mode, getattr(s, "allow_public_targets", False))
+    gens = build_registry(s, inv)
+    gen_status = {}
+    for key, g in gens.items():
+        ok, info = g.tool_available()
+        gen_status[key] = {"ready": ok, "info": info}
+    from harness.llm_backend import build_backend
+    backend = build_backend(s)
+    bok, binfo = backend.available()
+    return {
+        "lab_scopes": s.scopes_list,
+        "egress_mode": s.egress_mode,
+        "dry_run": s.dry_run,
+        "vectra_configured": s.vectra_configured,
+        "vectra_mock": getattr(s, "vectra_mock", False),
+        "generators": gen_status,
+        "llm_backend": backend.name,
+        "llm_ready": bok,
+        "llm_info": binfo,
+        "model_tiers": {"simple": s.model_simple, "moderate": s.model_moderate, "complex": s.model_complex},
+    }
+
+
+def _backend_probe() -> Dict[str, Any]:
+    """Live readiness of each AI backend, independent of which one is active —
+    so the Settings UI can show 'Claude: ready / Codex: not found' at a glance."""
+    from harness.llm_backend import ClaudeCodeBackend, CodexBackend
+    s = get_settings()
+    out = {}
+    for key, be in (("claude_code", ClaudeCodeBackend(s)), ("codex", CodexBackend(s))):
+        ok, info = be.available()
+        out[key] = {"ready": ok, "info": info}
+    return out
+
+
+@app.get("/api/settings")
+async def api_settings_get() -> dict:
+    """Current editable AI-backend settings + live readiness of each backend."""
+    s = get_settings()
+    return {
+        "llm_backend": s.llm_backend,
+        "claude_cli": s.claude_cli,
+        "model_simple": s.model_simple,
+        "model_moderate": s.model_moderate,
+        "model_complex": s.model_complex,
+        "codex_cli": s.codex_cli,
+        "codex_model_simple": s.codex_model_simple,
+        "codex_model_moderate": s.codex_model_moderate,
+        "codex_model_complex": s.codex_model_complex,
+        "explain_default": s.explain_default,
+        "llm_timeout": s.llm_timeout,
+        "backends": _backend_probe(),
+        "env_file": str(__import__("config").env_file_path()),
+    }
+
+
+class SettingsReq(BaseModel):
+    llm_backend: Optional[str] = None
+    claude_cli: Optional[str] = None
+    model_simple: Optional[str] = None
+    model_moderate: Optional[str] = None
+    model_complex: Optional[str] = None
+    codex_cli: Optional[str] = None
+    codex_model_simple: Optional[str] = None
+    codex_model_moderate: Optional[str] = None
+    codex_model_complex: Optional[str] = None
+    explain_default: Optional[bool] = None
+    llm_timeout: Optional[int] = None
+
+
+# field name -> (.env key, type)
+_SETTINGS_ENV = {
+    "llm_backend": "REDSIM_LLM_BACKEND",
+    "claude_cli": "REDSIM_CLAUDE_CLI",
+    "model_simple": "REDSIM_MODEL_SIMPLE",
+    "model_moderate": "REDSIM_MODEL_MODERATE",
+    "model_complex": "REDSIM_MODEL_COMPLEX",
+    "codex_cli": "REDSIM_CODEX_CLI",
+    "codex_model_simple": "REDSIM_CODEX_MODEL_SIMPLE",
+    "codex_model_moderate": "REDSIM_CODEX_MODEL_MODERATE",
+    "codex_model_complex": "REDSIM_CODEX_MODEL_COMPLEX",
+    "explain_default": "REDSIM_EXPLAIN_DEFAULT",
+    "llm_timeout": "REDSIM_LLM_TIMEOUT",
+}
+_VALID_BACKENDS = {"none", "claude_code", "codex"}
+
+
+@app.post("/api/settings")
+async def api_settings_post(req: SettingsReq) -> dict:
+    data = req.model_dump(exclude_none=True) if hasattr(req, "model_dump") else req.dict(exclude_none=True)
+    if "llm_backend" in data and data["llm_backend"] not in _VALID_BACKENDS:
+        return {"error": f"invalid backend '{data['llm_backend']}' (none|claude_code|codex)"}
+    if "llm_timeout" in data:
+        try:
+            data["llm_timeout"] = max(5, int(data["llm_timeout"]))
+        except (TypeError, ValueError):
+            return {"error": "llm_timeout must be an integer (seconds)"}
+
+    updates = {}
+    for field, val in data.items():
+        env_key = _SETTINGS_ENV.get(field)
+        if not env_key:
+            continue
+        if isinstance(val, bool):
+            updates[env_key] = "1" if val else "0"
+        else:
+            updates[env_key] = str(val)
+
+    if not updates:
+        return {"error": "nothing to update"}
+
+    try:
+        path = apply_env_updates(updates)
+    except Exception as e:
+        return {"error": f"could not write settings: {e}"}
+    reload_settings()
+
+    s = get_settings()
+    probe = _backend_probe()
+    active = probe.get(s.llm_backend, {"ready": s.llm_backend == "none",
+                                       "info": "deterministic KB only"})
+    return {
+        "ok": True,
+        "saved_to": str(path),
+        "llm_backend": s.llm_backend,
+        "active_backend_ready": active["ready"],
+        "active_backend_info": active["info"],
+        "backends": probe,
+    }
+
+
+@app.get("/api/runs")
+async def api_runs() -> dict:
+    s = get_settings()
+    store = RunStore(s.resolved_data_dir())
+    return {"runs": store.recent_runs()}
+
+
+@app.get("/api/runs/{run_id}")
+async def api_run_detail(run_id: str) -> dict:
+    s = get_settings()
+    store = RunStore(s.resolved_data_dir())
+    card = store.get_run(run_id)
+    return card or {"error": "not found"}
+
+
+class RunReq(BaseModel):
+    scenario_ids: Optional[List[str]] = None
+    all: bool = False
+    dwell: Optional[int] = None
+    explain: Optional[bool] = None
+    target: Optional[str] = None       # override destination for this run
+    source_ip: Optional[str] = None    # override source (where the generator supports it)
+
+
+class CustomRunReq(BaseModel):
+    name: str = "Custom run"
+    generator: str
+    technique: str = ""
+    target: str = ""
+    source_ip: Optional[str] = None
+    params: Dict[str, Any] = {}
+    expected_detections: List[str] = []
+    complexity: str = "moderate"
+    dwell: Optional[int] = None
+    explain: Optional[bool] = None
+
+
+def _apply_overrides(sc: Scenario, target: Optional[str],
+                     source_ip: Optional[str]) -> Scenario:
+    """Return a copy of the scenario with destination/source overrides applied.
+
+    source_ip is wired where the generator can honor it: pcap_reorigin (new_src),
+    nmap (-S), and external_tool ({source_ip} substitution). Other generators
+    record it but ignore it.
+    """
+    params = dict(sc.params)
+    new_target = target or sc.target
+    if source_ip:
+        params["source_ip"] = source_ip
+        if sc.generator == "pcap_reorigin":
+            params["new_src"] = source_ip
+        elif sc.generator == "nmap":
+            flags = list(params.get("flags", []))
+            flags += ["-S", source_ip]
+            params["flags"] = flags
+    return replace(sc, target=new_target, params=params)
+
+
+@app.post("/api/run")
+async def api_run(req: RunReq) -> dict:
+    scens = load_scenarios(SCEN_DIR)
+    if req.all or not req.scenario_ids:
+        ids = list(scens.keys())
+    else:
+        ids = [i for i in req.scenario_ids if i in scens]
+    if not ids:
+        return {"error": "no valid scenarios"}
+    chosen = [_apply_overrides(scens[i], req.target, req.source_ip) for i in ids]
+    run_id = uuid.uuid4().hex[:12]
+    asyncio.create_task(asyncio.to_thread(_launch, run_id, chosen, req.dwell, req.explain))
+    return {"run_id": run_id, "scenario_ids": ids}
+
+
+@app.post("/api/run_custom")
+async def api_run_custom(req: CustomRunReq) -> dict:
+    if not req.target and req.params.get("pcap") is None:
+        return {"error": "target required"}
+    sc = Scenario.from_dict({
+        "id": "custom-" + uuid.uuid4().hex[:6],
+        "name": req.name, "technique": req.technique, "generator": req.generator,
+        "target": req.target, "params": req.params,
+        "expected_detections": req.expected_detections, "complexity": req.complexity,
+    })
+    sc = _apply_overrides(sc, None, req.source_ip)
+    run_id = uuid.uuid4().hex[:12]
+    asyncio.create_task(asyncio.to_thread(_launch, run_id, [sc], req.dwell, req.explain))
+    return {"run_id": run_id, "scenario_ids": [sc.id]}
+
+
+def _launch(run_id: str, scenarios: List[Scenario], dwell: Optional[int],
+            explain: Optional[bool] = None) -> None:
+    settings = get_settings()
+    store = RunStore(settings.resolved_data_dir())
+
+    def sink(rid: str, sid: str, stage: str, message: str) -> None:
+        bc.publish_threadsafe(rid, {
+            "type": "event", "run_id": rid, "scenario_id": sid,
+            "stage": stage, "message": message, "ts": time.time(),
+        })
+
+    orch = Orchestrator(settings, store=store, event_sink=sink)
+    card = RunScoreCard(run_id=run_id, started_at=time.time())
+    bc.publish_threadsafe(run_id, {
+        "type": "start", "run_id": run_id,
+        "scenarios": [{"id": s.id, "name": s.name, "technique": s.technique,
+                       "target": s.target, "expected_detections": s.expected_detections}
+                      for s in scenarios],
+    })
+    for sc in scenarios:
+        res = orch.run_scenario(sc, run_id=run_id, dwell_override=dwell, explain=explain)
+        card.results.append(res)
+        bc.publish_threadsafe(run_id, {"type": "result", "run_id": run_id,
+                                       "result": res.to_dict()})
+    store.save_scorecard(card.to_dict())
+    bc.publish_threadsafe(run_id, {"type": "done", "run_id": run_id,
+                                   "scorecard": card.to_dict()})
+
+
+@app.post("/api/upload_pcap")
+async def upload_pcap(file: UploadFile = File(...)) -> dict:
+    settings = get_settings()
+    updir = settings.resolved_data_dir() / "uploads"
+    updir.mkdir(parents=True, exist_ok=True)
+    safe = os.path.basename(file.filename or "capture.pcap").replace(" ", "_")
+    dest = updir / f"{uuid.uuid4().hex[:8]}_{safe}"
+    data = await file.read()
+    dest.write_bytes(data)
+    return {"path": str(dest), "name": safe, "size": len(data)}
+
+
+@app.get("/api/coverage")
+async def api_coverage() -> dict:
+    s = get_settings()
+    inv = LabInventory(s.scopes_list, s.egress_mode, getattr(s, "allow_public_targets", False))
+    gens = build_registry(s, inv)
+    ready = {k: g.tool_available()[0] for k, g in gens.items()}
+
+    # map each detection NAME -> first scenario id that claims it, so the Coverage
+    # tab can show "ready to fire now" and offer a per-row Fire button.
+    scens = load_scenarios(SCEN_DIR)
+    det_to_scenario: Dict[str, str] = {}
+    for sc in scens.values():
+        for det in (sc.expected_detections or []):
+            det_to_scenario.setdefault(det, sc.id)
+
+    entries = []
+    fire_now = 0
+    for (n, c, a, g, how, st) in coverage_map.ENTRIES:
+        sid = det_to_scenario.get(n)
+        gready = ready.get(g, False)
+        ready_now = bool(sid) and gready and st in ("covered", "tool")
+        if ready_now:
+            fire_now += 1
+        entries.append({
+            "name": n, "category": c, "attack": a, "generator": g, "how": how,
+            "status": st, "generator_ready": gready,
+            "has_scenario": bool(sid), "scenario_id": sid, "ready_now": ready_now,
+        })
+    summary = coverage_map.summarize(ready)
+    summary["with_scenario"] = sum(1 for e in entries if e["has_scenario"])
+    summary["fire_now"] = fire_now
+    return {"entries": entries, "summary": summary}
+
+
+@app.get("/api/stats")
+async def api_stats() -> dict:
+    s = get_settings()
+    inv = LabInventory(s.scopes_list, s.egress_mode, getattr(s, "allow_public_targets", False))
+    gens = build_registry(s, inv)
+    agents = {}
+    for key, g in gens.items():
+        ok, info = g.tool_available()
+        agents[key] = {"ready": ok, "info": info, "label": getattr(g, "label", key)}
+    from harness.llm_backend import build_backend
+    backend = build_backend(s)
+    bok, binfo = backend.available()
+    store = RunStore(s.resolved_data_dir())
+    runs = store.recent_runs(50)
+    total_runs = len(runs)
+    avg_cov = round(sum(r["coverage_pct"] for r in runs) / total_runs, 1) if total_runs else 0.0
+    last = runs[0] if runs else None
+    scenarios = load_scenarios(SCEN_DIR)
+    return {
+        "agents": agents,
+        "ready_count": sum(1 for a in agents.values() if a["ready"]),
+        "agent_count": len(agents),
+        "vectra": {"configured": s.vectra_configured, "mock": getattr(s, "vectra_mock", False)},
+        "llm": {"backend": backend.name, "ready": bok, "info": binfo,
+                "tiers": {"simple": s.model_simple, "moderate": s.model_moderate, "complex": s.model_complex}},
+        "egress_mode": s.egress_mode,
+        "lab_scopes": s.scopes_list,
+        "scenario_count": len(scenarios),
+        "runs": {"total": total_runs, "avg_coverage": avg_cov,
+                 "last_coverage": last["coverage_pct"] if last else None,
+                 "recent": runs[:8]},
+    }
+
+
+# ----------------------------- WebSocket -----------------------------
+@app.websocket("/ws/runs/{run_id}")
+async def ws_runs(ws: WebSocket, run_id: str) -> None:
+    await ws.accept()
+    q = bc.register(run_id)
+    try:
+        while True:
+            frame = await q.get()
+            await ws.send_json(frame)
+    except WebSocketDisconnect:
+        pass
+    except Exception:  # pragma: no cover
+        pass
+    finally:
+        bc.unregister(run_id, q)

@@ -1,0 +1,14 @@
+id: port-sweep-subnet
+name: Suspicious Port Sweep
+technique: T1046
+generator: nmap
+target: 192.168.20.0/24
+description: One-port sweep across the lab subnet to exercise port-sweep / darknet detections.
+params:
+  profile: port_sweep
+  ports: 445
+  max_seconds: 180
+expected_detections: [Suspicious Port Sweep, Outbound Port Sweep]
+dwell_seconds: 90
+complexity: simple
+tags: [recon, demo]

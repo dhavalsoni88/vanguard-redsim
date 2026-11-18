@@ -1,0 +1,16 @@
+# Extended coverage scenario — edit the sink/target to your lab, then Fire.
+id: ext-c2-http
+name: Hidden HTTP/HTTPS tunnel (flightsim c2)
+technique: T1071.001
+generator: flightsim
+target: 192.168.20.9
+description: Beaconing C2 over HTTP/HTTPS for the hidden-tunnel detections.
+params:
+  module: c2
+  fast: true
+  extra: ["--sink", "192.168.20.9"]
+  max_seconds: 180
+expected_detections: ["Hidden HTTP Tunnel", "Hidden HTTPS Tunnel"]
+dwell_seconds: 90
+complexity: moderate
+tags: [extended]

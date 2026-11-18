@@ -1,0 +1,16 @@
+id: kerberoast-impacket
+name: Kerberoasting (Impacket GetUserSPNs)
+technique: T1558.003
+generator: external_tool
+target: 192.168.20.20
+description: >
+  Requests service tickets via Impacket GetUserSPNs against the lab DC to exercise
+  Kerberoasting + Suspicious LDAP detections. Edit the realm/creds for your lab AD.
+params:
+  command: "GetUserSPNs.py lab.local/svcuser:Lab123! -dc-ip {target} -request"
+  label: impacket
+  max_seconds: 120
+expected_detections: ["Kerberoasting", "Kerberoasting: Weak Cipher Request", "Suspicious LDAP Query"]
+dwell_seconds: 120
+complexity: complex
+tags: [credential-access, active-directory, demo]

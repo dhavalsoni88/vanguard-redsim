@@ -1,0 +1,16 @@
+# Extended coverage scenario — edit the sink/target to your lab, then Fire.
+id: ext-remote-access
+name: External Remote Access (flightsim c2)
+technique: T1219
+generator: flightsim
+target: 192.168.20.9
+description: RAT-style external remote access pattern.
+params:
+  module: c2
+  fast: true
+  extra: ["--sink", "192.168.20.9"]
+  max_seconds: 180
+expected_detections: ["External Remote Access"]
+dwell_seconds: 90
+complexity: moderate
+tags: [extended]

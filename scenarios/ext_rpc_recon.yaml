@@ -1,0 +1,13 @@
+# Extended coverage scenario — set target to your lab host/subnet, then Fire.
+id: ext-rpc-recon
+name: RPC recon (nmap msrpc)
+technique: T1082
+generator: nmap
+target: 192.168.20.30
+description: nmap msrpc enumeration for the RPC Recon detection.
+params:
+  profile: rpc_recon
+expected_detections: ["RPC Recon"]
+dwell_seconds: 60
+complexity: simple
+tags: [extended]

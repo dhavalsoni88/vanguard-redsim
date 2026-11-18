@@ -1,0 +1,304 @@
+# Vanguard-RedSim — CLI & Operator Guide
+
+Everything the bench does from the command line, plus the web console. Vanguard-RedSim
+fires attack **scenarios** at your lab, waits, pulls the detections your Vectra brain
+raised, and scores coverage + detection latency — safely, in a closed lab.
+
+---
+
+## 1. Install
+
+```bash
+cd vanguard-redsim
+pip install -r requirements.txt
+cp .env.example .env            # then edit (see §7)
+```
+
+On the host that will emit traffic (a Kali node in GNS3 is ideal), install the
+generators you want to use: `hydra`, AlphaSOC `flightsim`, `nmap`, the `tcpreplay`
+suite (`tcprewrite`/`tcpprep`/`tcpreplay`), and your offensive tools for
+`external_tool` scenarios (Impacket, NetExec, kerbrute, sqlmap, …).
+
+Check what's wired up:
+
+```bash
+python cli.py doctor
+```
+
+---
+
+## 2. Command summary
+
+| Command | What it does |
+|---|---|
+| `python cli.py list` | List bundled scenarios |
+| `python cli.py run <id> [opts]` | Fire one scenario and score it |
+| `python cli.py suite [opts]` | Fire a set of scenarios, print a coverage scorecard |
+| `python cli.py coverage` | Print the full Vectra network-detection coverage matrix |
+| `python cli.py runs` | List recent runs |
+| `python cli.py show <run-id>` | Print a run's full JSON scorecard |
+| `python cli.py doctor` | Show config + which generators / integrations are ready |
+| `python cli.py serve [opts]` | Start the web console |
+
+---
+
+## 3. `run` — fire one scenario
+
+```
+python cli.py run <scenario-id> [--dwell N] [--dry-run] [--explain]
+```
+
+| Option | Meaning |
+|---|---|
+| `--dwell N` | Seconds to wait after firing before collecting detections. `0` = no wait (demo). Omitted = the scenario's own dwell, else `REDSIM_DWELL_SECONDS`. |
+| `--dry-run` | Don't actually fire — log the exact command the generator *would* run. Safe way to preview. |
+| `--explain` | Also generate the Claude analysis narrative (uses your plan's usage; needs `REDSIM_LLM_BACKEND=claude_code`). The deterministic "how exploited / how to fix" analysis always prints regardless. |
+
+**Examples**
+
+```bash
+# Preview what the SSH brute-force would run, no traffic:
+python cli.py run ssh-bruteforce-ubuntu --dry-run
+
+# Fire it for real, wait 90s, score against Vectra:
+python cli.py run ssh-bruteforce-ubuntu --dwell 90
+
+# Kerberoasting with the Claude opus-tier write-up:
+python cli.py run ad-kerberoasting --explain
+
+# Fast demo of the port scan (instant dwell, mock-friendly):
+python cli.py run port-scan-host --dwell 0
+```
+
+What you get back: the fire status (FIRED / SIMULATED / SKIPPED), the exact command,
+expected vs observed detections, detection latency, and the Analysis & Mitigation block.
+
+---
+
+## 4. `suite` — fire a set and score coverage
+
+```
+python cli.py suite [--tags t1,t2] [--dwell N] [--dry-run] [--explain]
+```
+
+| Option | Meaning |
+|---|---|
+| `--tags a,b` | Only scenarios tagged with any of these (e.g. `--tags demo`, `--tags recon`). Omitted = all scenarios. |
+| `--dwell`, `--dry-run`, `--explain` | As in `run`. |
+
+**Examples**
+
+```bash
+python cli.py suite --tags demo --dwell 0        # quick demo of the demo set
+python cli.py suite                              # everything, real dwell
+python cli.py suite --tags recon --dry-run       # preview the recon scenarios
+```
+
+Prints a scorecard: per scenario the outcome (HIT / MISS / PARTIAL / NOT_FIRED /
+UNSCORED) and latency, plus an overall **coverage %**.
+
+---
+
+## 5. `coverage` — detection coverage matrix
+
+```bash
+python cli.py coverage
+```
+
+Prints every Vectra **network** detection mapped to the generator that exercises it,
+its ATT&CK id, and a status: `●covered` (bundled scenario), `○tool` (install a
+standard tool + drop in a scenario), `◆pcap` (re-originate a capture), `–behavioral`
+(needs a learned baseline — the Privilege-Anomaly family). A `✓` means that
+generator's tool is installed on this host. See `docs/COVERAGE.md` for the writeup.
+
+---
+
+## 6. `runs` / `show` / `doctor` / `serve`
+
+```bash
+python cli.py runs                 # recent runs: id, coverage%, hits/total
+python cli.py show <run-id>        # full JSON scorecard for one run
+python cli.py doctor               # config, generator readiness, Vectra + LLM status
+python cli.py serve --host 0.0.0.0 --port 8077   # web console
+```
+
+`serve` options: `--host` (default `0.0.0.0`), `--port` (default `8077`).
+
+---
+
+## 7. Configuration (`.env`)
+
+Key settings (full list in `.env.example`):
+
+| Variable | Purpose |
+|---|---|
+| `REDSIM_LAB_SCOPES` | CIDRs generators may fire at. **Everything else is refused.** |
+| `REDSIM_EGRESS_MODE` | `sealed` (internal only) or `controlled` (limited egress). |
+| `REDSIM_DRY_RUN` | `1` = global kill switch; every generator simulates. |
+| `VECTRA_BASE_URL` + `VECTRA_API_TOKEN` (or `VECTRA_CLIENT_ID`/`SECRET`) | Turns on detection scoring. Without it, runs fire & log but are `UNSCORED`. |
+| `VECTRA_MOCK` | `1` = score against canned detections (demo/dev, no appliance). |
+| `REDSIM_LLM_BACKEND` | `none`, `claude_code` (Claude narrative, Pro/Max sub), or `codex` (ChatGPT Codex narrative, Plus/Pro sub). |
+| `REDSIM_MODEL_SIMPLE/MODERATE/COMPLEX` | Claude model tier per scenario complexity. |
+| `REDSIM_CODEX_MODEL_SIMPLE/MODERATE/COMPLEX` | Codex model tier per complexity (blank = codex default). |
+| `REDSIM_CLAUDE_CLI` / `REDSIM_CODEX_CLI` | Override the CLI command if not `claude` / `codex` on PATH. |
+| `REDSIM_EXPLAIN_DEFAULT` | `1` = run the AI narrative on every fire by default. |
+| `REDSIM_*_PATH` | Paths to hydra / flightsim / nmap / tcpreplay / tcprewrite if not on PATH. |
+
+---
+
+## 7b. Maximizing detection coverage
+
+Out of the box, **17** detections fire (the generators that need only
+nmap/hydra/tcpreplay). RedSim ships **scenarios for 47 of the 64** detections — the
+rest of the Covered+Tool tiers just need their tool installed. One command does that:
+
+```bash
+sudo ./install_generators.sh          # local/server
+sudo /opt/vanguard-redsim/install_generators.sh   # appliance, after first boot
+```
+
+It installs flightsim, Impacket, NetExec, kerbrute, BloodHound, plus hping3 / tor /
+sqlmap / freerdp2 / ldap-utils. Then the **Coverage** tab shows a green **▶ Fire**
+button on every detection whose scenario + tool are both ready — click to run it.
+The extended scenarios use example lab values (`192.168.20.x`, `lab.local/admin`,
+`Lab123!`); edit them in `scenarios/ext_*.yaml` or override destination/source per
+run. The 10 **pcap** detections need your own capture (PCAP Replay tab); the 6
+**behavioral** (Privilege-Anomaly) need a learned baseline and can't be single-shot.
+
+## 8. Writing your own scenario
+
+Drop a YAML in `scenarios/`. The fields:
+
+```yaml
+id: my-scenario                 # unique id
+name: Human readable name
+technique: T1110.001            # ATT&CK id (drives the mitigation KB + model tier)
+generator: ssh_bruteforce       # ssh_bruteforce | flightsim | nmap | external_tool
+                                #  | pcap_reorigin | pcap_replay | atomic
+target: 192.168.20.55           # lab host or CIDR (must be in REDSIM_LAB_SCOPES)
+params: { ... }                 # generator-specific (see below)
+expected_detections: [Brute-Force]   # Vectra detection names you expect to fire
+dwell_seconds: 90
+complexity: simple              # simple|moderate|complex -> LLM model tier
+tags: [recon, demo]
+```
+
+### Generator params cheat-sheet
+
+- **ssh_bruteforce** — `username`, `port`, `wordlist`, `tasks`, `stop_on_success`
+- **flightsim** — `module` (c2 | miner | tunnel-dns | tunnel-icmp | dga | …), `extra: ["--sink","<lab-ip>"]` (required in sealed egress)
+- **nmap** — `profile` (port_scan | port_sweep | darknet | rdp_recon | rpc_recon | smb_recon | full | raw), `ports`, `flags: [...]`
+- **external_tool** — `command` (template; `{target}` / `{ip}` / `{source_ip}` substituted), `label`. The workhorse for Impacket / NetExec / kerbrute / sqlmap / hping3.
+- **pcap_reorigin** — `pcap`, `mode` (endpoints | pnat | map), `new_src`/`lab_src`, `pnat: ["oldCIDR:newCIDR"]`, `iface` (blank = rewrite only), `mbps`, `loop`
+- **atomic** — `atomic` (ATT&CK test id), `test_numbers`
+
+Example external_tool scenario (SMB brute-force via NetExec):
+
+```yaml
+id: smb-bruteforce
+name: SMB Brute-Force
+technique: T1110
+generator: external_tool
+target: 192.168.20.30
+params:
+  command: "nxc smb {target} -u users.txt -p passwords.txt"
+  label: netexec
+expected_detections: [SMB Brute-Force]
+```
+
+---
+
+## 9. Replaying a customer / red-team PCAP
+
+The original capture's IPs won't exist in your lab, so `pcap_reorigin` rewrites them
+first (`tcprewrite`), then replays (`tcpreplay`).
+
+```yaml
+# endpoints mode — collapse everything to one lab conversation (dest-only / custom src+dst)
+id: redteam-replay
+name: Customer red-team capture
+generator: pcap_reorigin
+target: 192.168.20.55            # new destination (lab)
+params:
+  pcap: /path/to/customer.pcap
+  mode: endpoints
+  new_src: 192.168.20.10         # new source (lab); omit to default to lab_src
+  iface: eth1                    # mirrored to the sensor; omit to only produce the rewritten pcap
+expected_detections: [Hidden HTTP Tunnel]
+```
+
+Other modes: `pnat` (`pnat: ["203.0.113.0/24:192.168.20.0/24"]`) keeps a multi-host
+capture's structure inside lab space; `map` does explicit `--srcipmap`/`--dstipmap`.
+Every lab-side address is allowlist-checked before anything runs. No `iface` → it just
+produces the re-originated `.pcap` for you to replay later.
+
+---
+
+## 10. Web console (no commands)
+
+```bash
+python cli.py serve            # then open http://<host>:8077
+```
+
+Five tabs:
+
+- **Simulate** — pick any detection to generate and Fire it; set a **destination
+  override** and optional **source IP** that apply to the next fire; dwell selector;
+  "Explain" toggle; live pipeline + scorecard + Analysis/Mitigation.
+- **PCAP Replay** — upload a capture, choose remap mode, set new source/destination
+  (or range maps), optional replay interface, and fire — the re-origination runs
+  server-side; nothing to type.
+- **Coverage** — the full detection coverage matrix, with a `✓` on generators whose
+  tool is installed.
+- **Stats** — agent (generator) status, integration status (Vectra / AI backend), and
+  run KPIs (runs recorded, average coverage).
+- **Settings** — configure the AI analysis backend (see below), no commands or file
+  editing.
+
+All runs stream live over WebSocket; a late joiner sees the history replay.
+
+---
+
+## 11. AI analysis backend — Claude or ChatGPT Codex
+
+The **Analysis & Mitigation** block ("how the target was exploited / how to prevent
+it") always shows a deterministic, framework-mapped analysis from the built-in
+knowledge base. On top of that you can have **Claude** or **ChatGPT Codex** write a
+short blue-team narrative, grounded in that KB and the real run outcome. Both run
+under your own **interactive subscription sign-in** on the box — **no API key**.
+
+### Configure it from the GUI (recommended)
+
+Open the console → **⚙ Settings** tab:
+
+1. **Backend** — `none`, `Claude Code`, or `ChatGPT Codex`. The panel shows a live
+   **detected / not found** badge for each, so you can see whether the CLI is present.
+2. Set the **CLI command** (default `claude` / `codex`) and the **model per
+   complexity** (simple / moderate / complex — RedSim picks the tier from each
+   scenario's `complexity`). For Codex, leave models blank to use its default.
+3. Tick **Run narrative by default** if you want every fire to include it (otherwise
+   use the per-run **Explain** toggle on the Simulate tab).
+4. **Save & apply.** It writes to the appliance's `.env` **and** applies immediately —
+   no restart. The next fire with Explain uses the new backend.
+
+### One-time login on the appliance
+
+The GUI can't do an interactive OAuth login for you, so once per appliance, on its
+console (GNS3 console button → serial login `redsim`/`vanguard`), run **one** of:
+
+```bash
+claude login     # for the Claude Code backend  (Pro/Max)
+codex  login     # for the ChatGPT Codex backend (Plus/Pro)
+```
+
+Then the Settings badge flips to **detected** and narratives work. If the badge says
+**not found**, the CLI isn't installed on the appliance — install it
+(`npm i -g @anthropic-ai/claude-code` or OpenAI's `codex` per their docs), or point
+the **CLI command** field at its full path.
+
+### Or configure it from the CLI / .env
+
+The same settings are plain env vars (see §7): set `REDSIM_LLM_BACKEND=claude_code`
+or `=codex`, the matching model tiers, and `REDSIM_EXPLAIN_DEFAULT=1`, then
+`systemctl restart vanguard-redsim`. Add `--explain` to any `run`/`suite` to force the
+narrative for a single invocation.

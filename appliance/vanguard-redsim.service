@@ -1,0 +1,19 @@
+[Unit]
+Description=Vanguard-RedSim operator console
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Runs as root: the generators need raw sockets (nmap SYN scan, tcpreplay).
+# This is a closed-lab attack-simulation appliance; root is the pragmatic choice.
+User=root
+WorkingDirectory=/opt/vanguard-redsim
+# .env in WorkingDirectory is read by config.get_settings(); REDSIM_* may also be set here.
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/usr/bin/python3 /opt/vanguard-redsim/cli.py serve --host 0.0.0.0 --port 8077
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

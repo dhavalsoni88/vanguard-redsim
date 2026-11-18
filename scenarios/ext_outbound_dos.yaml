@@ -1,0 +1,16 @@
+# Extended coverage scenario — edit creds/target to your lab, then Fire.
+# Drives an established tool; runs only against REDSIM_LAB_SCOPES.
+id: ext-outbound-dos
+name: Outbound DoS burst (hping3)
+technique: T1498
+generator: external_tool
+target: 192.168.20.9
+description: BOUNDED SYN burst (2000 pkts) at a LAB SINK only. Never aim outside the lab.
+params:
+  command: "hping3 --syn --flood -c 2000 -p 80 {target}"
+  label: hping3
+  max_seconds: 150
+expected_detections: ["Outbound DoS"]
+dwell_seconds: 90
+complexity: moderate
+tags: [extended]

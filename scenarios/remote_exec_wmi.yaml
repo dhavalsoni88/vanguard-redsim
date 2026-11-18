@@ -1,0 +1,14 @@
+id: remote-exec-wmi
+name: Suspicious Remote Execution (Impacket wmiexec)
+technique: T1021
+generator: external_tool
+target: 192.168.20.30
+description: Remote command execution over WMI via Impacket to exercise the remote-execution detection.
+params:
+  command: "wmiexec.py lab.local/admin:Lab123!@{target} whoami"
+  label: impacket
+  max_seconds: 120
+expected_detections: [Suspicious Remote Execution]
+dwell_seconds: 120
+complexity: complex
+tags: [lateral-movement, demo]

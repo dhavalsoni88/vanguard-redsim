@@ -1,0 +1,14 @@
+id: smb-bruteforce-cme
+name: SMB Brute-Force (NetExec/CrackMapExec)
+technique: T1110
+generator: external_tool
+target: 192.168.20.30
+description: Password spray over SMB via NetExec to exercise the SMB brute-force detection.
+params:
+  command: "nxc smb {target} -u users.txt -p passwords.txt"
+  label: netexec
+  max_seconds: 180
+expected_detections: [SMB Brute-Force]
+dwell_seconds: 90
+complexity: moderate
+tags: [lateral-movement, demo]

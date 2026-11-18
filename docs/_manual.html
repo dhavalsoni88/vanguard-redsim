@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<style>
+  @page { margin: 22mm 18mm 20mm 18mm; }
+  body { font-family:'Helvetica Neue',Arial,sans-serif; color:#1a2330; font-size:11pt; line-height:1.5; }
+  h1 { font-size:20pt; color:#0b2e52; border-bottom:3px solid #4aa3ff; padding-bottom:5px;
+       margin-top:0; page-break-before:always; }
+  h1:first-of-type { page-break-before:avoid; }
+  h2 { font-size:14pt; color:#0b3a66; margin-top:22px; border-bottom:1px solid #d4dde8; padding-bottom:3px; }
+  h3 { font-size:12pt; color:#1a4d7a; margin-top:16px; }
+  code { font-family:'SF Mono',Consolas,Menlo,monospace; font-size:9.5pt; background:#eef3f8;
+         padding:1px 4px; border-radius:3px; color:#0b3a66; }
+  pre { background:#0f1621; color:#d6e2f0; padding:10px 12px; border-radius:6px; font-size:9pt;
+        line-height:1.45; overflow-x:auto; page-break-inside:avoid; }
+  pre code { background:none; color:inherit; padding:0; }
+  table { border-collapse:collapse; width:100%; margin:12px 0; font-size:9.5pt; page-break-inside:avoid; }
+  th { background:#0b3a66; color:#fff; text-align:left; padding:6px 8px; font-weight:600; }
+  td { border:1px solid #d4dde8; padding:5px 8px; vertical-align:top; }
+  tr:nth-child(even) td { background:#f5f8fb; }
+  .note { background:#eef7ff; border-left:4px solid #4aa3ff; padding:8px 12px; margin:12px 0; font-size:10pt; }
+  .warn { background:#fff5ec; border-left:4px solid #e8873a; padding:8px 12px; margin:12px 0; font-size:10pt; }
+  .mono { font-family:'SF Mono',Consolas,monospace; }
+  .diagram { background:#0f1621; color:#9fe0b0; font-family:'SF Mono',Consolas,monospace; font-size:8.5pt;
+             padding:14px; border-radius:6px; white-space:pre; line-height:1.35; page-break-inside:avoid; }
+  ul,ol { margin:8px 0 8px 0; padding-left:22px; } li { margin:3px 0; }
+  .small { font-size:9pt; color:#5b6b82; }
+</style></head>
+<body>
+
+<h1>1. Overview</h1>
+<p>Vanguard-RedSim is a <strong>detection-validation bench</strong> for network detection and
+response (NDR). It fires attack <em>scenarios</em> at machines in a closed lab, waits, then pulls
+the detections the NDR (Vectra) raised and scores coverage and detection latency. It is the
+blue/purple-team counterpart to running real attacks by hand: repeatable, labeled, safe, and
+operable from a web console with no commands.</p>
+
+<p>It exists for one job: <strong>proving what an NDR can and cannot see</strong> — during a
+proof-of-value (PoV), a bake-off, or ongoing detection-coverage testing — without standing up
+real infrastructure or waiting for a customer to send attacked traffic.</p>
+
+<div class="warn"><strong>Closed-lab use only.</strong> Every generator may fire only at IPs inside
+the configured lab allowlist (<code>REDSIM_LAB_SCOPES</code>). Public targets are refused in sealed
+egress mode. The bench orchestrates established, safe-by-design tools (nmap, hydra, flightsim,
+tcpreplay, Impacket/NetExec) and PCAP replay; it is not a weapons platform and ships no bespoke
+exploit, C2, cryptominer, or exfiltration code.</div>
+
+<h3>What it does, end to end</h3>
+<ol>
+  <li><strong>Generate</strong> — fire an attack technique at a lab target using the right tool.</li>
+  <li><strong>Collect</strong> — after a dwell, query the Vectra API for detections in the window.</li>
+  <li><strong>Score</strong> — match observed detections to the scenario's expected set; compute latency.</li>
+  <li><strong>Analyze</strong> — explain the target-side exposure and the hardening that stops it.</li>
+  <li><strong>Report</strong> — a coverage scorecard, run history, and a detection-coverage matrix.</li>
+</ol>
+
+<h1>2. Architecture</h1>
+
+<h2>2.1 Components</h2>
+<p>A single Python application with a FastAPI web layer and a CLI over a shared orchestration core.</p>
+<div class="diagram">
+ ┌──────────────────────────── Vanguard-RedSim ────────────────────────────┐
+ │                                                                          │
+ │  Web console (FastAPI + WebSocket)        CLI (cli.py)                    │
+ │   web/server.py  :8077                     list/run/suite/coverage/serve  │
+ │        │  REST + /ws/runs/{id}                   │                        │
+ │        └───────────────┬─────────────────────────┘                       │
+ │                        ▼                                                  │
+ │                 Orchestrator  (harness/orchestrator.py)                   │
+ │                 Febel-5 loop: FRAME→ENRICH→EXECUTE→SCORE→ANALYZE→LOG      │
+ │        ┌───────────────┼───────────────┬───────────────┬──────────────┐  │
+ │        ▼               ▼               ▼               ▼              ▼  │
+ │   Inventory       Generators       Collector        Scoring       Analysis│
+ │   (allowlist)   nmap/hydra/        Vectra API      HIT/MISS/     KB + AI  │
+ │   check_scope   flightsim/ext_tool  (v2/v3)        latency    (Claude/Codex)│
+ │                 pcap_reorigin                                             │
+ │        │               │               │               │              │  │
+ │        └───────────────┴───────┬───────┴───────────────┴──────────────┘  │
+ │                                ▼                                          │
+ │                    State store (SQLite WAL)  +  uploads/                  │
+ │                    harness/store.py  →  $REDSIM_DATA_DIR/redsim.db        │
+ └──────────────────────────────────────────────────────────────────────────┘
+          │ fires at                 │ reads detections        │ (optional)
+          ▼                          ▼                          ▼
+   Lab targets in topology     Vectra Brain (API)         claude or codex CLI (sub)
+   SSH/SMB/RDP/AD/web          HTTPS                      model-switched narrative
+</div>
+
+<table>
+<tr><th>Module</th><th>File</th><th>Responsibility</th></tr>
+<tr><td>Config</td><td><span class="mono">config.py</span></td><td>Env-driven settings (pydantic): lab scopes, egress, Vectra, AI backend, tool paths.</td></tr>
+<tr><td>Orchestrator</td><td><span class="mono">harness/orchestrator.py</span></td><td>Runs the Febel-5 loop per scenario; emits stage events; persists results.</td></tr>
+<tr><td>Inventory</td><td><span class="mono">harness/inventory.py</span></td><td>Lab allowlist; <span class="mono">check()/check_scope()</span> refuse out-of-scope targets.</td></tr>
+<tr><td>Generators</td><td><span class="mono">harness/generators/</span></td><td>ssh_bruteforce, nmap, flightsim, external_tool, pcap_reorigin, pcap_replay, atomic.</td></tr>
+<tr><td>Collector</td><td><span class="mono">harness/collectors/vectra.py</span></td><td>Vectra API v2/v3 detection pull (+ mock mode).</td></tr>
+<tr><td>Scoring</td><td><span class="mono">harness/scoring.py</span></td><td>Match expected vs observed detections; outcome + latency.</td></tr>
+<tr><td>Analysis</td><td><span class="mono">harness/analysis.py</span>, <span class="mono">mitigation_kb.py</span></td><td>Exploitation path + mitigations (deterministic KB; optional Claude or Codex narrative).</td></tr>
+<tr><td>LLM backend</td><td><span class="mono">harness/llm_backend.py</span></td><td>Shells out to the <span class="mono">claude</span> or <span class="mono">codex</span> CLI (subscription sign-in, no API key); model tier by complexity.</td></tr>
+<tr><td>Coverage</td><td><span class="mono">harness/coverage.py</span></td><td>Static map of Vectra network detections → generator + status.</td></tr>
+<tr><td>Store</td><td><span class="mono">harness/store.py</span></td><td>SQLite (WAL) runs, results, events.</td></tr>
+<tr><td>Web</td><td><span class="mono">web/server.py</span>, <span class="mono">web/templates/index.html</span></td><td>REST + WebSocket + the single-page console.</td></tr>
+</table>
+
+<h2>2.2 The Febel-5 run loop</h2>
+<table>
+<tr><th>Stage</th><th>What happens</th></tr>
+<tr><td>FRAME</td><td>Resolve the scenario and its generator.</td></tr>
+<tr><td>ENRICH</td><td>Allowlist + egress precheck; record the attacking host identity.</td></tr>
+<tr><td>EXECUTE</td><td>Fire the generator → dwell → collect Vectra detections in the window.</td></tr>
+<tr><td>SCORE</td><td>Match observed detection types to expected; compute detection latency.</td></tr>
+<tr><td>ANALYZE</td><td>Build the exploitation-path + mitigation analysis (KB; optional Claude or Codex narrative).</td></tr>
+<tr><td>LOG</td><td>Persist events, result, and the run scorecard.</td></tr>
+</table>
+
+<h2>2.3 Port &amp; protocol reference</h2>
+<p>Listening ports the application exposes, and the target ports its generators drive.</p>
+<table>
+<tr><th>Port / Proto</th><th>Direction</th><th>Used by</th><th>Notes</th></tr>
+<tr><td><strong>8077/tcp</strong> (HTTP + WS)</td><td>inbound → bench</td><td>Web console &amp; REST &amp; WebSocket</td><td>Binds <span class="mono">0.0.0.0</span>. Change with <span class="mono">serve --port</span>. Path <span class="mono">/</span>, API <span class="mono">/api/*</span>, stream <span class="mono">/ws/runs/{id}</span>.</td></tr>
+<tr><td>443/tcp (HTTPS)</td><td>bench → Vectra</td><td>Vectra collector</td><td>To <span class="mono">VECTRA_BASE_URL</span>. v3 <span class="mono">/api/v3/detections</span> (+ <span class="mono">/oauth2/token</span>), v2 <span class="mono">/api/v2.5/detections</span>.</td></tr>
+<tr><td>22/tcp</td><td>bench → target</td><td>ssh_bruteforce (hydra)</td><td>SSH Brute-Force scenarios.</td></tr>
+<tr><td>139,445/tcp</td><td>bench → target</td><td>nmap smb_recon, external_tool (NetExec)</td><td>SMB recon / brute-force / file-share enum.</td></tr>
+<tr><td>3389/tcp</td><td>bench → target</td><td>nmap rdp_recon, external_tool</td><td>RDP Recon / Suspicious Remote Desktop.</td></tr>
+<tr><td>135,593/tcp</td><td>bench → target</td><td>nmap rpc_recon, Impacket</td><td>RPC Recon.</td></tr>
+<tr><td>389/tcp (636 LDAPS)</td><td>bench → target</td><td>external_tool (ldapsearch)</td><td>Suspicious LDAP Query.</td></tr>
+<tr><td>88/tcp</td><td>bench → DC</td><td>external_tool (Impacket GetUserSPNs)</td><td>Kerberoasting.</td></tr>
+<tr><td>1–1024 / custom</td><td>bench → target</td><td>nmap port_scan/port_sweep/darknet</td><td>Port scan / sweep / darknet detections.</td></tr>
+<tr><td>53/80/443 + ICMP + stratum</td><td>bench → sink</td><td>flightsim</td><td>C2, DNS/HTTP/HTTPS tunnel, DGA, mining, exfil patterns. Use an internal <span class="mono">--sink</span> in sealed labs.</td></tr>
+<tr><td>(capture-defined)</td><td>bench → mirror iface</td><td>pcap_reorigin / pcap_replay</td><td>Whatever the re-originated capture contains, replayed on the SPAN-mirrored interface.</td></tr>
+<tr><td>3080/tcp</td><td>operator → GNS3</td><td>GNS3 server API</td><td>Topology context only; not called by the bench.</td></tr>
+</table>
+
+<h2>2.4 State &amp; storage</h2>
+<ul>
+  <li><strong>Data dir</strong> (<span class="mono">REDSIM_DATA_DIR</span>, default <span class="mono">/var/lib/vanguard-redsim</span>) — falls back to <span class="mono">./data</span> if not writable.</li>
+  <li><strong>SQLite (WAL)</strong> <span class="mono">redsim.db</span> — tables <span class="mono">runs</span>, <span class="mono">scenario_results</span>, <span class="mono">events</span>.</li>
+  <li><strong>uploads/</strong> — PCAPs uploaded through the console land here before re-origination.</li>
+</ul>
+
+<h2>2.5 Deployment topologies</h2>
+<table>
+<tr><th>Mode</th><th>Where it runs</th><th>Fires from</th><th>Console reached at</th></tr>
+<tr><td>Local service</td><td>A Linux host/server (systemd)</td><td>That host's NICs</td><td><span class="mono">http://&lt;host&gt;:8077</span></td></tr>
+<tr><td>GNS3 qcow2 appliance</td><td>A QEMU node inside the topology</td><td>Its topology NIC</td><td><span class="mono">http://&lt;node-ip&gt;:8077</span> from any node</td></tr>
+<tr><td>GNS3 Docker node</td><td>A Docker node inside the topology</td><td>Its topology NIC</td><td>GNS3 HTTP console, or <span class="mono">:8077</span></td></tr>
+</table>
+
+<h1>3. Requirements</h1>
+<table>
+<tr><th>Component</th><th>Requirement</th></tr>
+<tr><td>OS</td><td>Linux (Ubuntu 22.04/24.04 tested). The appliance image is Ubuntu 24.04.</td></tr>
+<tr><td>Python</td><td>3.10+ (3.12 on the appliance).</td></tr>
+<tr><td>Python deps</td><td>fastapi, uvicorn, websockets, pydantic, pydantic-settings, httpx, PyYAML, python-multipart.</td></tr>
+<tr><td>Generator tools</td><td>Base: nmap, hydra, tcpreplay suite (tcprewrite/tcpprep/tcpreplay). Optional: flightsim, Impacket, NetExec, kerbrute, sqlmap.</td></tr>
+<tr><td>Privileges</td><td>Raw sockets for SYN scan / replay (root, or <span class="mono">CAP_NET_RAW</span>/<span class="mono">CAP_NET_ADMIN</span>).</td></tr>
+<tr><td>Vectra</td><td>Reachable Brain + API credentials (v2 token or v3 token / OAuth2). Optional — without it, runs are UNSCORED.</td></tr>
+<tr><td>Build host (appliance)</td><td>libguestfs-tools + qemu-utils + internet (to bake the qcow2).</td></tr>
+</table>
+
+<h1>4. Installation</h1>
+
+<h2>4.1 Local computer / server as a service</h2>
+<p>The one-command installer creates a venv, installs deps, writes a default <span class="mono">.env</span>,
+and installs + enables a systemd service that serves the console on <span class="mono">0.0.0.0:8077</span>.</p>
+<pre><code>cd vanguard-redsim
+sudo ./install.sh                      # defaults: port 8077, user vanguard, /opt/vanguard-redsim
+
+# options
+sudo ./install.sh --port 9000 --user redsim \
+     --install-dir /opt/vanguard-redsim --data-dir /var/lib/vanguard-redsim
+sudo ./install.sh --no-service         # set up only; run manually
+sudo ./install.sh --skip-packages      # don't apt/dnf install OS tools</code></pre>
+<p>Step by step, the installer:</p>
+<ol>
+  <li>Installs OS packages (python3, venv, pip, nmap, hydra, tcpreplay) via apt/dnf.</li>
+  <li>Creates the service user (default <span class="mono">vanguard</span>).</li>
+  <li>Copies the app to the install dir and builds a venv with the Python deps.</li>
+  <li>Writes a default <span class="mono">.env</span> (only if none exists).</li>
+  <li>Installs the systemd unit with <span class="mono">CAP_NET_RAW/CAP_NET_ADMIN</span> and enables it.</li>
+</ol>
+<p>Then verify and configure:</p>
+<pre><code>systemctl status vanguard-redsim
+journalctl -u vanguard-redsim -f
+sudo nano /opt/vanguard-redsim/.env     # set REDSIM_LAB_SCOPES + Vectra
+sudo systemctl restart vanguard-redsim
+# open http://&lt;server-ip&gt;:8077</code></pre>
+<div class="note">No systemd (container/dev)? Run directly:
+<span class="mono">python cli.py serve --host 0.0.0.0 --port 8077</span>.</div>
+
+<h2>4.2 GNS3 QEMU appliance</h2>
+<p>Build the image on a host with internet + KVM (e.g. the R820), then import into GNS3.</p>
+<pre><code># on the build host
+sudo apt-get install -y libguestfs-tools qemu-utils curl
+cd vanguard-redsim/appliance
+sudo ./build_qcow2.sh                   # -> vanguard-redsim-1.0.qcow2 + vanguard-redsim.gns3a</code></pre>
+<p>The script downloads the Ubuntu 24.04 cloud image and uses <span class="mono">virt-customize</span> to
+bake in Python, the repo, nmap/hydra/tcpreplay, and the console service (enabled on boot). Then:</p>
+<ol>
+  <li>GNS3 → <strong>File ▸ Import appliance</strong> → select <span class="mono">vanguard-redsim.gns3a</span>; point it at the qcow2 when prompted.</li>
+  <li>Drag the node onto the canvas; link its NIC to the same segment as your targets and the Vectra SPAN source.</li>
+  <li>Give it an IP: DHCP by default (provide a DHCP source in the topology), or set a static IP in <span class="mono">/etc/netplan/99-redsim.yaml</span> via the console (login <span class="mono">redsim/vanguard</span>) and <span class="mono">sudo netplan apply</span>.</li>
+  <li>Find the IP (<span class="mono">ip a</span>) and browse from another node (e.g. Windows 11): <span class="mono">http://&lt;appliance-ip&gt;:8077</span>.</li>
+</ol>
+<div class="warn"><strong>Placement matters.</strong> The appliance fires from its own position, so it must
+have a network path to the targets, and the Vectra sensor must see that traffic (SPAN/mirror).
+Otherwise scenarios fire but the sensor never sees them.</div>
+
+<h2>4.3 GNS3 Docker node (lighter alternative)</h2>
+<pre><code>cd vanguard-redsim
+docker build -f appliance/Dockerfile -t vanguard-redsim:1.0 .
+# GNS3: Import appliance -> appliance/vanguard-redsim-docker.gns3a</code></pre>
+<p>The Docker template sets <span class="mono">console_type: http</span> on port 8077, so GNS3's console
+button opens the web console directly; it is also reachable from other nodes at <span class="mono">:8077</span>.</p>
+
+<h1>5. Configuration</h1>
+<p>All config is environment-driven (via <span class="mono">.env</span> in the app directory, or real env vars).</p>
+<table>
+<tr><th>Variable</th><th>Default</th><th>Purpose</th></tr>
+<tr><td><span class="mono">REDSIM_LAB_SCOPES</span></td><td>RFC1918</td><td>CIDRs generators may fire at. Everything else is refused.</td></tr>
+<tr><td><span class="mono">REDSIM_EGRESS_MODE</span></td><td>sealed</td><td><span class="mono">sealed</span> (internal only) or <span class="mono">controlled</span> (limited egress).</td></tr>
+<tr><td><span class="mono">REDSIM_ALLOW_PUBLIC_TARGETS</span></td><td>0</td><td>Permit public targets (only in controlled egress).</td></tr>
+<tr><td><span class="mono">REDSIM_DRY_RUN</span></td><td>0</td><td>Global kill switch — every generator simulates, nothing fires.</td></tr>
+<tr><td><span class="mono">REDSIM_DATA_DIR</span></td><td>/var/lib/vanguard-redsim</td><td>State dir (SQLite + uploads).</td></tr>
+<tr><td><span class="mono">VECTRA_BASE_URL</span></td><td>—</td><td>Vectra Brain URL. Blank = runs are UNSCORED.</td></tr>
+<tr><td><span class="mono">VECTRA_API_VERSION</span></td><td>v3</td><td><span class="mono">v2</span> or <span class="mono">v3</span>.</td></tr>
+<tr><td><span class="mono">VECTRA_API_TOKEN</span></td><td>—</td><td>v2 token or v3 personal-access token.</td></tr>
+<tr><td><span class="mono">VECTRA_CLIENT_ID/SECRET</span></td><td>—</td><td>v3 OAuth2 client-credentials (alternative to token).</td></tr>
+<tr><td><span class="mono">VECTRA_MOCK</span></td><td>0</td><td>Score against canned detections (demo/dev, no appliance).</td></tr>
+<tr><td><span class="mono">REDSIM_LLM_BACKEND</span></td><td>none</td><td><span class="mono">claude_code</span> (Claude) or <span class="mono">codex</span> (ChatGPT Codex) enables the AI analysis narrative; subscription sign-in, no API key.</td></tr>
+<tr><td><span class="mono">REDSIM_MODEL_SIMPLE/MODERATE/COMPLEX</span></td><td>haiku/sonnet/opus</td><td>Claude model tier per scenario complexity.</td></tr>
+<tr><td><span class="mono">REDSIM_CODEX_MODEL_SIMPLE/MODERATE/COMPLEX</span></td><td>(blank)</td><td>Codex model tier per complexity; blank = codex default.</td></tr>
+<tr><td><span class="mono">REDSIM_CODEX_CLI</span> / <span class="mono">REDSIM_CLAUDE_CLI</span></td><td>codex / claude</td><td>Override the CLI command/path for each backend.</td></tr>
+<tr><td><span class="mono">REDSIM_EXPLAIN_DEFAULT</span></td><td>0</td><td><span class="mono">1</span> runs the AI narrative on every fire.</td></tr>
+<tr><td><span class="mono">REDSIM_*_PATH</span></td><td>tool name</td><td>Explicit paths to hydra/flightsim/nmap/tcpreplay/tcprewrite.</td></tr>
+</table>
+
+<h1>6. User Guide — achieving an attack</h1>
+
+<h2>6.1 Web console (no commands)</h2>
+<p>Open <span class="mono">http://&lt;host&gt;:8077</span>. Four tabs:</p>
+<table>
+<tr><th>Tab</th><th>Use</th></tr>
+<tr><td><strong>Simulate</strong></td><td>Pick a detection to generate and Fire it. Optional <em>destination override</em> and <em>source IP</em> apply to the next fire. Dwell selector + "Explain" toggle (Claude or Codex, per Settings).</td></tr>
+<tr><td><strong>PCAP Replay</strong></td><td>Upload a capture, choose remap mode, set new source/destination (or range maps), optional replay interface, and fire — re-origination runs server-side.</td></tr>
+<tr><td><strong>Coverage</strong></td><td>The full Vectra network-detection coverage matrix; ✓ marks generators whose tool is installed.</td></tr>
+<tr><td><strong>Stats</strong></td><td>Agent (generator) status, integration status (Vectra / AI backend), run KPIs.</td></tr>
+<tr><td><strong>Settings</strong></td><td>Choose and configure the AI analysis backend (Claude or ChatGPT Codex): CLI command, per-complexity models, default-explain, timeout. Live <em>detected/not found</em> badge per backend. Saves to <span class="mono">.env</span> and applies with no restart.</td></tr>
+</table>
+<p>A run streams live: the pipeline lights FRAME→…→LOG, the scorecard fills, and the Analysis &amp;
+Mitigation panel explains each result. A late-joining browser replays the run history.</p>
+
+<h3>Example: demonstrate an SSH brute-force detection to a customer</h3>
+<ol>
+  <li>Simulate tab → optionally set Destination to the lab SSH host (e.g. <span class="mono">192.168.20.55</span>).</li>
+  <li>Set Dwell to match your NDR's detection window (or "fast" for a demo).</li>
+  <li>Click <strong>Fire</strong> on "SSH Brute-Force". Watch the pipeline and scorecard; the Brute-Force detection appears with its latency.</li>
+</ol>
+
+<h3>Example: replay a customer red-team PCAP</h3>
+<ol>
+  <li>PCAP Replay tab → choose the <span class="mono">.pcap</span>.</li>
+  <li>Mode <strong>endpoints</strong> → set New source (e.g. <span class="mono">192.168.20.10</span>) and New destination (e.g. <span class="mono">192.168.20.55</span>) — collapses the capture to one lab conversation.</li>
+  <li>(Optional) Replay interface mirrored to the sensor; blank = produce the rewritten pcap only.</li>
+  <li><strong>Re-originate &amp; replay</strong>.</li>
+</ol>
+
+<h2>6.2 CLI</h2>
+<pre><code>python cli.py list                         # list scenarios
+python cli.py run ssh-bruteforce-ubuntu --dwell 90        # fire + score
+python cli.py run ad-kerberoasting --explain              # + Claude narrative
+python cli.py run port-scan-host --dry-run                # preview command, no traffic
+python cli.py suite --tags demo --dwell 0                 # fire a set, print scorecard
+python cli.py coverage                     # detection coverage matrix
+python cli.py runs ; python cli.py show &lt;run-id&gt;           # history + full JSON
+python cli.py doctor                       # config + generator/integration readiness
+python cli.py serve --host 0.0.0.0 --port 8077            # web console</code></pre>
+<p>See <span class="mono">docs/CLI_GUIDE.md</span> for every option and the per-generator scenario params.</p>
+
+<h2>6.3 The generators</h2>
+<table>
+<tr><th>Generator</th><th>Drives</th><th>Example detections</th></tr>
+<tr><td>ssh_bruteforce</td><td>hydra</td><td>Brute-Force</td></tr>
+<tr><td>nmap</td><td>nmap</td><td>Port Scan/Sweep, Darknet Scan, RDP/RPC/SMB Recon</td></tr>
+<tr><td>flightsim</td><td>flightsim</td><td>C2/Hidden Tunnel, Cryptocurrency Mining, DGA, DNS/HTTP tunnels, exfil</td></tr>
+<tr><td>external_tool</td><td>any tool via a command template</td><td>Kerberoasting, SMB Brute-Force, Remote Execution, SQLi, LDAP</td></tr>
+<tr><td>pcap_reorigin</td><td>tcprewrite + tcpreplay</td><td>any — replays a re-addressed capture</td></tr>
+<tr><td>atomic</td><td>Atomic Red Team</td><td>host/AD techniques (e.g. Ransomware File Activity)</td></tr>
+</table>
+
+<h1>7. Analyzing results</h1>
+<p>Each scenario yields a result with:</p>
+<table>
+<tr><th>Field</th><th>Meaning</th></tr>
+<tr><td>Fire status</td><td>FIRED (traffic emitted) · SIMULATED (dry-run / tool missing) · SKIPPED (allowlist/egress) · ERROR.</td></tr>
+<tr><td>Outcome</td><td>HIT (all expected detections seen) · PARTIAL · MISS · NOT_FIRED · UNSCORED (collector off).</td></tr>
+<tr><td>Detection latency</td><td>Seconds from fire start to the first matching detection — your NDR's time-to-detect.</td></tr>
+<tr><td>Observed detections</td><td>The actual Vectra detection types raised in the window.</td></tr>
+<tr><td>Analysis &amp; Mitigation</td><td>How the target was exposed (root cause) + framework-mapped hardening (ATT&amp;CK, D3FEND, NIST CSF, CIS). Claude adds a narrative when <span class="mono">--explain</span> is on.</td></tr>
+</table>
+<p>A <strong>MISS</strong> is the valuable signal in a PoV: the attack fired but the NDR did not raise the
+expected detection — a coverage gap to discuss. <strong>Latency</strong> quantifies time-to-detect.</p>
+
+<h1>8. Reporting</h1>
+<ul>
+  <li><strong>Scorecard</strong> — per run: outcome + latency per scenario, and an overall coverage %.</li>
+  <li><strong>Run history</strong> — <span class="mono">python cli.py runs</span> or the console; each run is stored.</li>
+  <li><strong>Full JSON</strong> — <span class="mono">python cli.py show &lt;run-id&gt;</span> prints the complete scorecard (fire command, detections, latency, analysis) — pipe to a file for a report artifact.</li>
+  <li><strong>Coverage matrix</strong> — <span class="mono">python cli.py coverage</span> / Coverage tab / <span class="mono">docs/COVERAGE.md</span>: every network detection, its generator, ATT&amp;CK id, and status.</li>
+</ul>
+<pre><code>python cli.py show 3f9a2b7c1d04 &gt; run_report.json      # archive a run
+python cli.py suite --tags pov --dwell 120 | tee pov_session.txt</code></pre>
+
+<h1>9. Detection coverage</h1>
+<p>Of the Vectra <em>network</em> detections (the cloud M365/Azure/AWS set is out of scope — a different
+engine), the bench reaches the large majority. Status classes:</p>
+<table>
+<tr><th>Status</th><th>Meaning</th></tr>
+<tr><td>● covered</td><td>A bundled scenario fires it today (17 detections, zero setup).</td></tr>
+<tr><td>○ tool</td><td>Scenario is shipped; install the one standard tool it drives (Impacket/NetExec/kerbrute/flightsim/…) and it fires.</td></tr>
+<tr><td>◆ pcap</td><td>Reachable by re-originating one of your captures (PCAP Replay tab).</td></tr>
+<tr><td>– behavioral</td><td>Needs a learned baseline (the Privilege-Anomaly family) — can't be single-shot forced.</td></tr>
+</table>
+<p><strong>Scenarios ship for 47 of the 64 detections</strong> (all Covered + Tool except the destructive
+Ransomware mass-rename, which is documented-only). A detection shows <strong>▶ Fire now</strong> in the
+Coverage tab when a scenario is shipped <em>and</em> its tool is installed — so the single action that turns
+the 17 out-of-box detections into ~47 is installing the extended tools:</p>
+<pre><code>sudo ./install_generators.sh
+# on the appliance:  sudo /opt/vanguard-redsim/install_generators.sh</code></pre>
+<p>That installs flightsim, Impacket, NetExec, kerbrute, BloodHound and the apt tools (hping3, tor, sqlmap,
+freerdp2, ldap-utils). The Coverage tab then shows green ▶ Fire buttons you can click per detection; the base
+appliance build already apt-installs the simpler ones. Set the example lab IPs/creds
+(<span class="mono">192.168.20.x</span>, <span class="mono">lab.local/admin</span>) in the scenario files
+or override destination/source per run in the GUI. Run <span class="mono">python cli.py coverage</span> for
+the live matrix; the behavioral detections are flagged honestly rather than claimed.</p>
+
+<h1>10. Administration</h1>
+<h2>10.1 Adding a generator tool</h2>
+<p>Install the tool on the host that fires (appliance or server), then write a scenario — no code:</p>
+<pre><code># on the firing host
+pipx install impacket netexec
+curl -sSL https://github.com/alphasoc/flightsim/releases/latest/download/flightsim_linux_amd64.tar.gz \
+  | tar -xz -C /usr/local/bin</code></pre>
+
+<h2>10.2 Writing a scenario</h2>
+<pre><code># scenarios/smb-bruteforce.yaml
+id: smb-bruteforce
+name: SMB Brute-Force
+technique: T1110
+generator: external_tool
+target: 192.168.20.30
+params:
+  command: "nxc smb {target} -u users.txt -p passwords.txt"
+  label: netexec
+expected_detections: [SMB Brute-Force]
+complexity: moderate
+tags: [lateral, demo]</code></pre>
+<p>Placeholders: <span class="mono">{target}</span>, <span class="mono">{ip}</span>, <span class="mono">{source_ip}</span>. Drop the file in
+<span class="mono">scenarios/</span>; it appears in <span class="mono">list</span>, the console, and <span class="mono">suite</span>.</p>
+
+<h2>10.3 AI analysis narrative (Claude or ChatGPT Codex)</h2>
+<p>The Analysis block always shows the deterministic KB analysis. On top of it, an AI backend can write a
+short blue-team narrative. Two backends are supported, both under your own subscription sign-in with
+<strong>no API key</strong>: <span class="mono">claude_code</span> (the <span class="mono">claude</span> CLI,
+Pro/Max) and <span class="mono">codex</span> (OpenAI's <span class="mono">codex exec</span>, ChatGPT Plus/Pro).
+Configure it entirely from the console's <strong>Settings</strong> tab — backend, CLI command, per-complexity
+models, default-explain and timeout — which writes <span class="mono">.env</span> and applies live (no restart);
+or set the env vars (§9) by hand. Each backend needs a one-time interactive login on the appliance console
+(<span class="mono">claude login</span> or <span class="mono">codex login</span>); the Settings tab then shows it
+as <em>detected</em>. The narrative is opt-in per run (<span class="mono">--explain</span> / console toggle, or
+<span class="mono">REDSIM_EXPLAIN_DEFAULT=1</span>) because headless calls draw on the plan's usage. Model tier
+follows scenario complexity.</p>
+
+<h2>10.4 Service management</h2>
+<pre><code>systemctl {status|restart|stop} vanguard-redsim
+journalctl -u vanguard-redsim -f
+# appliance console login: redsim / vanguard  (also root / vanguard)</code></pre>
+
+<h1>11. Troubleshooting</h1>
+<table>
+<tr><th>Symptom</th><th>Cause / fix</th></tr>
+<tr><td>Console unreachable from another VM</td><td>Bench has an IP on the <em>same</em> segment (<span class="mono">ip a</span>); ping it; service up (<span class="mono">systemctl status vanguard-redsim</span>); port 8077 open (no host firewall blocking).</td></tr>
+<tr><td>Appliance has no IP</td><td>Topology has no DHCP — set a static IP in <span class="mono">/etc/netplan/99-redsim.yaml</span> + <span class="mono">netplan apply</span>, or add a DHCP source.</td></tr>
+<tr><td>All scenarios SKIPPED (allowlist)</td><td><span class="mono">REDSIM_LAB_SCOPES</span> doesn't include the target subnet — edit <span class="mono">.env</span>, restart.</td></tr>
+<tr><td>Scenario SIMULATED, not FIRED</td><td>The generator's tool isn't installed, or <span class="mono">REDSIM_DRY_RUN=1</span>. Check <span class="mono">doctor</span>; install the tool.</td></tr>
+<tr><td>nmap / tcpreplay "permission denied"</td><td>Needs raw sockets — run as root or grant <span class="mono">CAP_NET_RAW</span>/<span class="mono">CAP_NET_ADMIN</span> (the installer sets these).</td></tr>
+<tr><td>Outcome UNSCORED</td><td>Vectra not configured — set <span class="mono">VECTRA_BASE_URL</span> + token (or <span class="mono">VECTRA_MOCK=1</span> to demo).</td></tr>
+<tr><td>Fired but MISS</td><td>Either a real NDR coverage gap (the finding), or the sensor didn't see the traffic — confirm SPAN/mirror and placement.</td></tr>
+<tr><td>Vectra 401/403</td><td>Wrong API version or expired token. Check <span class="mono">VECTRA_API_VERSION</span> (v2 token vs v3 token/OAuth2).</td></tr>
+<tr><td>PCAP run SKIPPED</td><td>Capture path missing, or a rewritten lab IP is out of scope. Check the file exists and new IPs are in <span class="mono">REDSIM_LAB_SCOPES</span>.</td></tr>
+<tr><td>AI narrative absent</td><td>Backend is <span class="mono">none</span>, the chosen CLI (<span class="mono">claude</span>/<span class="mono">codex</span>) isn't logged in or on PATH, or <span class="mono">--explain</span> not passed. Check the Settings tab badge. Deterministic analysis always shows regardless.</td></tr>
+<tr><td>Appliance boot slow</td><td>Expected on first boot; cloud-init is disabled in the image so it shouldn't hang on a datasource.</td></tr>
+</table>
+
+<h1>12. Appendix</h1>
+<h2>12.1 REST / WebSocket API</h2>
+<table>
+<tr><th>Endpoint</th><th>Method</th><th>Purpose</th></tr>
+<tr><td><span class="mono">/</span></td><td>GET</td><td>The console page.</td></tr>
+<tr><td><span class="mono">/api/scenarios</span></td><td>GET</td><td>List scenarios.</td></tr>
+<tr><td><span class="mono">/api/doctor</span></td><td>GET</td><td>Config + generator/integration readiness.</td></tr>
+<tr><td><span class="mono">/api/stats</span></td><td>GET</td><td>Agent status + run KPIs.</td></tr>
+<tr><td><span class="mono">/api/coverage</span></td><td>GET</td><td>Detection coverage matrix.</td></tr>
+<tr><td><span class="mono">/api/run</span></td><td>POST</td><td>Fire scenarios (with optional target/source override).</td></tr>
+<tr><td><span class="mono">/api/run_custom</span></td><td>POST</td><td>Ad-hoc run (used by the PCAP tab).</td></tr>
+<tr><td><span class="mono">/api/upload_pcap</span></td><td>POST</td><td>Upload a capture (multipart).</td></tr>
+<tr><td><span class="mono">/api/runs</span>, <span class="mono">/api/runs/{id}</span></td><td>GET</td><td>Run history / one scorecard.</td></tr>
+<tr><td><span class="mono">/ws/runs/{run_id}</span></td><td>WS</td><td>Live run event stream (with history replay).</td></tr>
+</table>
+
+<h2>12.2 Scenario schema</h2>
+<table>
+<tr><th>Field</th><th>Meaning</th></tr>
+<tr><td><span class="mono">id</span></td><td>Unique id.</td></tr>
+<tr><td><span class="mono">name</span></td><td>Human label.</td></tr>
+<tr><td><span class="mono">technique</span></td><td>ATT&amp;CK id — drives the mitigation KB + model tier.</td></tr>
+<tr><td><span class="mono">generator</span></td><td>ssh_bruteforce | nmap | flightsim | external_tool | pcap_reorigin | pcap_replay | atomic.</td></tr>
+<tr><td><span class="mono">target</span></td><td>Lab host or CIDR (must be in <span class="mono">REDSIM_LAB_SCOPES</span>).</td></tr>
+<tr><td><span class="mono">params</span></td><td>Generator-specific (see CLI_GUIDE §8).</td></tr>
+<tr><td><span class="mono">expected_detections</span></td><td>Vectra detection names you expect to fire.</td></tr>
+<tr><td><span class="mono">complexity</span></td><td>simple | moderate | complex → LLM model tier.</td></tr>
+<tr><td><span class="mono">dwell_seconds</span>, <span class="mono">tags</span></td><td>Wait before collection; grouping for <span class="mono">suite --tags</span>.</td></tr>
+</table>
+
+<p class="small">Vanguard-RedSim — Engineering &amp; Operations Manual v1.6. Closed-lab use only.
+Companion docs in the package: CLI_GUIDE.md, GNS3_APPLIANCE.md, COVERAGE.md, README.md.</p>
+
+</body></html>

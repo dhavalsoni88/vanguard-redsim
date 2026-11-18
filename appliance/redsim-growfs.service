@@ -1,0 +1,14 @@
+[Unit]
+Description=Vanguard-RedSim first-boot root filesystem grow
+DefaultDependencies=no
+After=local-fs.target
+Before=vanguard-redsim.service multi-user.target
+ConditionPathExists=!/var/lib/vanguard-redsim/.fs-grown
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/redsim-growfs.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

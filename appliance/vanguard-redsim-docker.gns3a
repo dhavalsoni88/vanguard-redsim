@@ -1,0 +1,21 @@
+{
+    "appliance_id": "7f3c2a90-redsim-4b21-9f01-vanguarddocker1",
+    "name": "Vanguard-RedSim (Docker)",
+    "category": "guest",
+    "description": "Vanguard-RedSim NDR attack-simulation bench as a GNS3 Docker node. The web operator console is served on port 8077; GNS3's console button opens it directly in a browser.",
+    "vendor_name": "Vanguard",
+    "vendor_url": "https://example.lab",
+    "product_name": "Vanguard-RedSim",
+    "registry_version": 6,
+    "status": "stable",
+    "maintainer": "lab",
+    "maintainer_email": "lab@example.lab",
+    "usage": "Build the image first (docker build -f appliance/Dockerfile -t vanguard-redsim:1.0 . from the repo root). The console is on port 8077 on the node's topology NIC; open it from another node or via GNS3's HTTP console. Set lab scopes / Vectra via the node's environment or /opt/vanguard-redsim/.env.",
+    "docker": {
+        "adapters": 1,
+        "image": "vanguard-redsim:1.0",
+        "console_type": "http",
+        "console_http_port": 8077,
+        "console_http_path": "/"
+    }
+}

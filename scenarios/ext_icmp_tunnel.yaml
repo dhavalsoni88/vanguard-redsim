@@ -1,0 +1,16 @@
+# Extended coverage scenario — edit the sink/target to your lab, then Fire.
+id: ext-icmp-tunnel
+name: ICMP tunnel (flightsim)
+technique: T1095
+generator: flightsim
+target: 192.168.20.9
+description: ICMP tunnelling traffic for the ICMP Tunnel detections.
+params:
+  module: tunnel-icmp
+  fast: true
+  extra: ["--sink", "192.168.20.9"]
+  max_seconds: 180
+expected_detections: ["ICMP Tunnel", "ICMP Tunnel: Client"]
+dwell_seconds: 90
+complexity: moderate
+tags: [extended]
