@@ -1,9 +1,9 @@
 # Vanguard-RedSim
 
 An **NDR detection-validation bench** for a closed lab. It fires attack *scenarios*
-at your lab machines, waits, then pulls the detections your Vectra brain raised and
+at your lab machines, waits, then pulls the detections your NDR platform raised and
 scores coverage + detection latency. The blue-team complement to Vanguard-Triage:
-RedSim generates the attack, Vectra detects it, RedSim tells you whether it did and
+RedSim generates the attack, the NDR detects it, RedSim tells you whether it did and
 how fast.
 
 ## What it is — and isn't
@@ -12,7 +12,7 @@ RedSim does **not** ship weaponized exploit, C2, cryptominer, or exfil code. It 
 an **orchestrator** that drives established, safe-by-design tools so your sensor sees
 the traffic/technique it needs to detect:
 
-| Scenario | Generator (established tool) | Vectra detection exercised |
+| Scenario | Generator (established tool) | NDR detection exercised |
 |---|---|---|
 | SSH brute-force | `hydra` | Brute-Force |
 | Crypto mining | `flightsim` (miner module) | Cryptocurrency Mining |
@@ -28,7 +28,7 @@ actually compromise a lab host.
 `external_tool` (operator-supplied Impacket / NetExec / kerbrute / sqlmap / hping3),
 `atomic` (Atomic Red Team), `pcap_replay` and `pcap_reorigin`.
 
-**Coverage:** `python cli.py coverage` maps 64 Vectra network detections to
+**Coverage:** `python cli.py coverage` maps 64 NDR network detections to
 generators and shows what's covered now, what's one tool away, and what needs a
 real capture. See `docs/COVERAGE.md` for the full analysis and the path to ~80%.
 
@@ -92,7 +92,7 @@ VECTRA_MOCK=1 python cli.py suite --dwell 0
 ```
 FRAME   resolve scenario + generator
 ENRICH  allowlist / egress precheck; record the attacking host
-EXECUTE fire generator -> dwell -> collect Vectra detections in the window
+EXECUTE fire generator -> dwell -> collect NDR detections in the window
 SCORE   match observed detection types to expected; compute latency
 ANALYZE how it was exploited + mitigations (KB, optionally Claude narrative)
 LOG     persist events, result, scorecard (SQLite)
@@ -129,7 +129,7 @@ Outcomes: `HIT` (all expected detections seen), `PARTIAL`, `MISS`, `NOT_FIRED`
 ## Scenarios
 
 YAML in `scenarios/`. Add your own — each entry declares the generator, the lab
-target, the parameters, and the Vectra detection types you expect:
+target, the parameters, and the NDR detection types you expect:
 
 ```yaml
 id: my-scenario

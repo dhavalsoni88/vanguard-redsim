@@ -14,7 +14,7 @@ any other node on the same network — e.g. your Windows 11 VM's browser).
    └──────────────┘     └──────┬───────┘     └──────────────┘
                                │ SPAN/mirror
                           ┌────▼─────┐
-                          │ Vectra   │  scores detections
+                          │ NDR   │  scores detections
                           │ sensor   │
                           └──────────┘
 ```
@@ -81,7 +81,7 @@ a topology diagram export) rather than the GNS3 symbol itself.
 ### 4. Drop it in the topology and give it a network
 
 - Drag **Vanguard-RedSim** onto the canvas and link its NIC to the same switch/
-  segment as your target VMs and the Vectra sensor's SPAN source.
+  segment as your target VMs and the NDR sensor's SPAN source.
 - It needs an IP on that segment. The image uses **DHCP** by default
   (`/etc/netplan/99-redsim.yaml`). Provide DHCP in the topology via a Cloud/NAT
   node, a router, or a DHCP VM. For a **static IP**, open the node's console
@@ -117,7 +117,7 @@ you want a real OS to also run heavier tools interactively).
 
 ---
 
-## Configure the appliance (lab scopes, Vectra)
+## Configure the appliance (lab scopes, NDR)
 
 The bench only fires at IPs inside `REDSIM_LAB_SCOPES`, so set it to your topology
 subnet(s). Edit `/opt/vanguard-redsim/.env` on the appliance:
@@ -161,7 +161,7 @@ pipx install impacket ; pipx install netexec
 | No IP on the appliance | Topology has no DHCP — set a static IP in `/etc/netplan/99-redsim.yaml` and `netplan apply`, or add a DHCP source. |
 | Scenarios all SKIPPED (allowlist) | `REDSIM_LAB_SCOPES` doesn't include the target subnet — edit `.env`, restart. |
 | nmap/tcpreplay "permission denied" | The service runs as root for raw sockets; if you changed the user, restore root or grant `CAP_NET_RAW`/`CAP_NET_ADMIN`. |
-| Scenarios fire but UNSCORED | Vectra not configured — set `VECTRA_BASE_URL` + token in `.env` (or `VECTRA_MOCK=1` to demo). |
+| Scenarios fire but UNSCORED | NDR not configured — set `VECTRA_BASE_URL` + token in `.env` (or `VECTRA_MOCK=1` to demo). |
 | Boot is slow | Expected on first boot; cloud-init is disabled in the image so it shouldn't hang waiting for a datasource. |
 
 The appliance console login is `redsim` / `vanguard` (and `root` / `vanguard`);

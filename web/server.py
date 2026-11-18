@@ -120,8 +120,9 @@ async def api_doctor() -> dict:
         "lab_scopes": s.scopes_list,
         "egress_mode": s.egress_mode,
         "dry_run": s.dry_run,
-        "vectra_configured": s.vectra_configured,
-        "vectra_mock": getattr(s, "vectra_mock", False),
+        "ndr_vendor": getattr(s, "ndr_vendor", "NDR"),
+        "ndr_configured": s.ndr_configured,
+        "ndr_mock": getattr(s, "ndr_mock", False),
         "generators": gen_status,
         "llm_backend": backend.name,
         "llm_ready": bok,
@@ -159,6 +160,16 @@ async def api_settings_get() -> dict:
         "explain_default": s.explain_default,
         "llm_timeout": s.llm_timeout,
         "backends": _backend_probe(),
+        # NDR detection source (vendor-neutral)
+        "ndr_vendor": getattr(s, "ndr_vendor", "NDR"),
+        "ndr_base_url": s.ndr_base_url or "",
+        "ndr_api_version": s.ndr_api_version,
+        "ndr_token": "********" if s.ndr_token else "",   # never echo the secret back
+        "ndr_client_id": s.ndr_client_id or "",
+        "ndr_client_secret": "********" if s.ndr_client_secret else "",
+        "ndr_verify_tls": s.ndr_verify_tls,
+        "ndr_mock": s.ndr_mock,
+        "ndr_configured": s.ndr_configured,
         "env_file": str(__import__("config").env_file_path()),
     }
 
@@ -175,6 +186,15 @@ class SettingsReq(BaseModel):
     codex_model_complex: Optional[str] = None
     explain_default: Optional[bool] = None
     llm_timeout: Optional[int] = None
+    # NDR detection source
+    ndr_vendor: Optional[str] = None
+    ndr_base_url: Optional[str] = None
+    ndr_api_version: Optional[str] = None
+    ndr_token: Optional[str] = None
+    ndr_client_id: Optional[str] = None
+    ndr_client_secret: Optional[str] = None
+    ndr_verify_tls: Optional[bool] = None
+    ndr_mock: Optional[bool] = None
 
 
 # field name -> (.env key, type)
@@ -190,8 +210,18 @@ _SETTINGS_ENV = {
     "codex_model_complex": "REDSIM_CODEX_MODEL_COMPLEX",
     "explain_default": "REDSIM_EXPLAIN_DEFAULT",
     "llm_timeout": "REDSIM_LLM_TIMEOUT",
+    "ndr_vendor": "REDSIM_NDR_VENDOR",
+    "ndr_base_url": "NDR_BASE_URL",
+    "ndr_api_version": "NDR_API_VERSION",
+    "ndr_token": "NDR_API_TOKEN",
+    "ndr_client_id": "NDR_CLIENT_ID",
+    "ndr_client_secret": "NDR_CLIENT_SECRET",
+    "ndr_verify_tls": "NDR_VERIFY_TLS",
+    "ndr_mock": "NDR_MOCK",
 }
 _VALID_BACKENDS = {"none", "claude_code", "codex"}
+# NDR secret fields: a masked value ('****') from the GET must NOT overwrite the stored secret
+_NDR_SECRET_FIELDS = {"ndr_token", "ndr_client_secret"}
 
 
 @app.post("/api/settings")
@@ -209,6 +239,9 @@ async def api_settings_post(req: SettingsReq) -> dict:
     for field, val in data.items():
         env_key = _SETTINGS_ENV.get(field)
         if not env_key:
+            continue
+        # a masked secret echoed back from GET means "unchanged" — don't clobber it
+        if field in _NDR_SECRET_FIELDS and isinstance(val, str) and set(val) == {"*"}:
             continue
         if isinstance(val, bool):
             updates[env_key] = "1" if val else "0"
@@ -424,7 +457,7 @@ async def api_stats() -> dict:
         "agents": agents,
         "ready_count": sum(1 for a in agents.values() if a["ready"]),
         "agent_count": len(agents),
-        "vectra": {"configured": s.vectra_configured, "mock": getattr(s, "vectra_mock", False)},
+        "ndr": {"configured": s.ndr_configured, "mock": getattr(s, "ndr_mock", False)},
         "llm": {"backend": backend.name, "ready": bok, "info": binfo,
                 "tiers": {"simple": s.model_simple, "moderate": s.model_moderate, "complex": s.model_complex}},
         "egress_mode": s.egress_mode,

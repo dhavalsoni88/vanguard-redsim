@@ -1,7 +1,7 @@
 # Vanguard-RedSim — CLI & Operator Guide
 
 Everything the bench does from the command line, plus the web console. Vanguard-RedSim
-fires attack **scenarios** at your lab, waits, pulls the detections your Vectra brain
+fires attack **scenarios** at your lab, waits, pulls the detections your NDR brain
 raised, and scores coverage + detection latency — safely, in a closed lab.
 
 ---
@@ -34,7 +34,7 @@ python cli.py doctor
 | `python cli.py list` | List bundled scenarios |
 | `python cli.py run <id> [opts]` | Fire one scenario and score it |
 | `python cli.py suite [opts]` | Fire a set of scenarios, print a coverage scorecard |
-| `python cli.py coverage` | Print the full Vectra network-detection coverage matrix |
+| `python cli.py coverage` | Print the full NDR network-detection coverage matrix |
 | `python cli.py runs` | List recent runs |
 | `python cli.py show <run-id>` | Print a run's full JSON scorecard |
 | `python cli.py doctor` | Show config + which generators / integrations are ready |
@@ -60,7 +60,7 @@ python cli.py run <scenario-id> [--dwell N] [--dry-run] [--explain]
 # Preview what the SSH brute-force would run, no traffic:
 python cli.py run ssh-bruteforce-ubuntu --dry-run
 
-# Fire it for real, wait 90s, score against Vectra:
+# Fire it for real, wait 90s, score against NDR:
 python cli.py run ssh-bruteforce-ubuntu --dwell 90
 
 # Kerberoasting with the Claude opus-tier write-up:
@@ -105,7 +105,7 @@ UNSCORED) and latency, plus an overall **coverage %**.
 python cli.py coverage
 ```
 
-Prints every Vectra **network** detection mapped to the generator that exercises it,
+Prints every NDR **network** detection mapped to the generator that exercises it,
 its ATT&CK id, and a status: `●covered` (bundled scenario), `○tool` (install a
 standard tool + drop in a scenario), `◆pcap` (re-originate a capture), `–behavioral`
 (needs a learned baseline — the Privilege-Anomaly family). A `✓` means that
@@ -118,7 +118,7 @@ generator's tool is installed on this host. See `docs/COVERAGE.md` for the write
 ```bash
 python cli.py runs                 # recent runs: id, coverage%, hits/total
 python cli.py show <run-id>        # full JSON scorecard for one run
-python cli.py doctor               # config, generator readiness, Vectra + LLM status
+python cli.py doctor               # config, generator readiness, NDR + LLM status
 python cli.py serve --host 0.0.0.0 --port 8077   # web console
 ```
 
@@ -177,7 +177,7 @@ generator: ssh_bruteforce       # ssh_bruteforce | flightsim | nmap | external_t
                                 #  | pcap_reorigin | pcap_replay | atomic
 target: 192.168.20.55           # lab host or CIDR (must be in REDSIM_LAB_SCOPES)
 params: { ... }                 # generator-specific (see below)
-expected_detections: [Brute-Force]   # Vectra detection names you expect to fire
+expected_detections: [Brute-Force]   # NDR detection names you expect to fire
 dwell_seconds: 90
 complexity: simple              # simple|moderate|complex -> LLM model tier
 tags: [recon, demo]
@@ -250,7 +250,7 @@ Five tabs:
   server-side; nothing to type.
 - **Coverage** — the full detection coverage matrix, with a `✓` on generators whose
   tool is installed.
-- **Stats** — agent (generator) status, integration status (Vectra / AI backend), and
+- **Stats** — agent (generator) status, integration status (NDR / AI backend), and
   run KPIs (runs recorded, average coverage).
 - **Settings** — configure the AI analysis backend (see below), no commands or file
   editing.

@@ -170,8 +170,8 @@ def cmd_doctor(args):
     print(f"  lab scopes     : {settings.scopes_list}")
     print(f"  egress mode    : {settings.egress_mode}")
     print(f"  dry_run        : {settings.dry_run}")
-    print(f"  Vectra         : {'configured' if settings.vectra_configured else 'NOT configured'}"
-          f"{' (MOCK)' if getattr(settings,'vectra_mock',False) else ''}")
+    print(f"  NDR         : {'configured' if settings.ndr_configured else 'NOT configured'}"
+          f"{' (MOCK)' if getattr(settings,'ndr_mock',False) else ''}")
     from harness.llm_backend import build_backend
     backend = build_backend(settings)
     ok, info = backend.available()

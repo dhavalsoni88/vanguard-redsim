@@ -136,7 +136,7 @@ cat > vanguard-redsim.gns3a <<JSON
     "status": "stable",
     "maintainer": "lab",
     "maintainer_email": "lab@example.lab",
-    "usage": "After boot, the console serves on http://<appliance-ip>:8077. Find the IP on the GNS3 console (login redsim/${ROOT_PW}, run 'ip a'), then browse to it from another node (e.g. Windows 11). Edit /opt/vanguard-redsim/.env and 'systemctl restart vanguard-redsim' to set lab scopes / Vectra.",
+    "usage": "After boot, the console serves on http://<appliance-ip>:8077. Find the IP on the GNS3 console (login redsim/${ROOT_PW}, run 'ip a'), then browse to it from another node (e.g. Windows 11). Edit /opt/vanguard-redsim/.env and 'systemctl restart vanguard-redsim' to set lab scopes / NDR.",
     "qemu": {
         "adapter_type": "virtio-net-pci",
         "adapters": 1,

@@ -1,8 +1,8 @@
 """
-Vectra NETWORK-detection coverage map.
+NDR NETWORK-detection coverage map.
 
-Grounded in "Understanding Vectra AI Detections" (June 2026), Network Detections
-section. Each entry maps a Vectra network detection to the generator that exercises
+Grounded in "Understanding NDR network detections" (June 2026), Network Detections
+section. Each entry maps a NDR network detection to the generator that exercises
 it, the primary ATT&CK technique, and a coverage status:
 
   covered  : a bundled scenario + an integrated generator already exercises it
@@ -11,7 +11,7 @@ it, the primary ATT&CK technique, and a coverage status:
              and dropping in a scenario — the "simplest path to ~80%"
   pcap     : best reached by re-originating a real red-team capture (pcap_reorigin)
   behavioral: needs a baselined environment + real privileged activity over time
-             (Vectra privilege-anomaly models); not a single-shot generator
+             (NDR privilege-anomaly models); not a single-shot generator
 
 Cloud / M365 / Azure AD / AWS detections in the catalog are out of scope for a
 network traffic bench and are intentionally excluded.
@@ -36,7 +36,7 @@ ENTRIES: List[Tuple[str, str, str, str, str, str]] = [
     ("Malware Update", "C2", "T1105", "external_tool", "curl/wget to flagged domain", "tool"),
     ("TOR Activity", "C2", "T1090.003", "external_tool", "tor / torsocks", "tool"),
     ("Threat Intelligence Match", "C2", "T1071", "external_tool", "connect to a TI indicator", "tool"),
-    ("Vectra Threat Intelligence Match", "C2", "T1071", "external_tool", "connect to a TI indicator", "tool"),
+    ("NDR Threat Intelligence Match", "C2", "T1071", "external_tool", "connect to a TI indicator", "tool"),
     ("Botnet Activity", "C2", "T1110", "flightsim", "flightsim spambot / irc", "tool"),
     ("Outbound DoS", "C2", "T1498", "external_tool", "hping3 flood", "tool"),
     ("Multi-home Fronted Tunnel", "C2", "T1572", "pcap_reorigin", "re-originate capture", "pcap"),

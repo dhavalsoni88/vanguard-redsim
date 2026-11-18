@@ -111,7 +111,7 @@
   <div id="tab-coverage" class="tabpanel hidden">
     <div class="card p-4 mb-5">
       <div class="flex items-center justify-between mb-3 flex-wrap gap-2">
-        <h2 class="text-sm font-semibold text-slate-300">Vectra network-detection coverage</h2>
+        <h2 class="text-sm font-semibold text-slate-300">NDR network-detection coverage</h2>
         <div id="cov-summary" class="text-xs text-slate-400"></div>
       </div>
       <div id="cov-legend" class="text-[11px] text-slate-500 mb-3"></div>
@@ -200,6 +200,45 @@
       </div>
       <p id="set-envpath" class="text-[11px] text-slate-600 mt-3"></p>
     </div>
+
+    <!-- NDR detection source -->
+    <div class="card p-5 mb-5">
+      <div class="flex items-center justify-between mb-1">
+        <h2 class="text-sm font-semibold text-slate-300">NDR detection source</h2>
+        <span id="ndr-status" class="badge b-SKIPPED">checking…</span>
+      </div>
+      <p class="text-[12px] text-slate-500 mb-4">The NDR/NDR-like platform RedSim queries to see which detections fired after each
+        simulation (any product with a REST detection API — Vectra, Darktrace, etc.). Leave <b>Mock mode</b> on to demo the
+        full fire → collect → score loop with canned detections and no real appliance.</p>
+
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-3">
+        <label><span class="lbl">Display name</span><input id="set-ndr_vendor" class="inp" placeholder="NDR"/></label>
+        <label class="md:col-span-2"><span class="lbl">Base URL</span><input id="set-ndr_base_url" class="inp" placeholder="https://brain.lab.local"/></label>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-3">
+        <label><span class="lbl">API version</span>
+          <select id="set-ndr_api_version" class="inp">
+            <option value="v3">v3 (OAuth2 / token)</option>
+            <option value="v2">v2 (token)</option>
+          </select></label>
+        <label class="flex items-end gap-2 pb-1">
+          <input id="set-ndr_verify_tls" type="checkbox" class="w-4 h-4"/><span class="text-[13px] text-slate-300">Verify TLS</span></label>
+        <label class="flex items-end gap-2 pb-1">
+          <input id="set-ndr_mock" type="checkbox" class="w-4 h-4"/><span class="text-[13px] text-slate-300">Mock mode (no appliance)</span></label>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <label><span class="lbl">API token</span><input id="set-ndr_token" type="password" class="inp" placeholder="(unchanged)"/></label>
+        <label><span class="lbl">Client ID (v3)</span><input id="set-ndr_client_id" class="inp" placeholder="OAuth2 client id"/></label>
+        <label><span class="lbl">Client secret (v3)</span><input id="set-ndr_client_secret" type="password" class="inp" placeholder="(unchanged)"/></label>
+      </div>
+      <p class="text-[11px] text-slate-500 mt-3">v2 uses the <b>API token</b>; v3 uses <b>Client ID + secret</b> (OAuth2) or a v3 token.
+        Secrets are write-only — saved values show as <code class="text-slate-400">********</code> and are left unchanged unless you type a new one.</p>
+
+      <div class="flex items-center gap-3 mt-4">
+        <button onclick="saveSettings()" class="bg-[#132033] hover:bg-[#1b2d47] text-sky-300 text-sm px-4 py-2 rounded-md border border-[#2b5c86]">Save &amp; apply</button>
+        <span id="ndr-note" class="text-[12px] text-slate-500"></span>
+      </div>
+    </div>
   </div>
 
   <!-- ===== SHARED RUN OUTPUT (simulate + pcap) ===== -->
@@ -259,8 +298,9 @@ function pcapModeChange(){
 
 async function loadConfig(){
   const d = await (await fetch("/api/doctor")).json();
-  const vectra = d.vectra_mock ? "Vectra: MOCK" : (d.vectra_configured ? "Vectra: live" : "Vectra: off");
-  const vcls = d.vectra_mock ? "text-sky-400 border-sky-800" : (d.vectra_configured ? "text-emerald-400 border-emerald-800" : "text-slate-500");
+  const vn = d.ndr_vendor || "NDR";
+  const vectra = d.ndr_mock ? `${vn}: MOCK` : (d.ndr_configured ? `${vn}: live` : `${vn}: off`);
+  const vcls = d.ndr_mock ? "text-sky-400 border-sky-800" : (d.ndr_configured ? "text-emerald-400 border-emerald-800" : "text-slate-500");
   const ready = Object.values(d.generators).filter(g=>g.ready).length, total = Object.keys(d.generators).length;
   const llm = d.llm_backend==="none" ? "LLM: off" : `LLM: ${d.llm_backend}${d.llm_ready?'':' (unavailable)'}`;
   const lcls = d.llm_backend==="none" ? "text-slate-500" : (d.llm_ready ? "text-violet-300 border-violet-800" : "text-amber-400 border-amber-800");
@@ -339,9 +379,9 @@ async function loadStats(){
       <div><span class="text-sm text-slate-200">${k}</span> <span class="text-[11px] text-slate-500">${a.label}</span></div>
       <span class="badge ${a.ready?'b-FIRED':'b-SKIPPED'}">${a.ready?'READY':'unavailable'}</span>
     </div>`).join("");
-  const v=d.vectra, l=d.llm;
+  const v=d.ndr, l=d.llm;
   el("integrations").innerHTML =
-    `<div class="flex justify-between"><span class="text-slate-400">Vectra collector</span><span class="badge ${v.configured?'b-FIRED':'b-SKIPPED'}">${v.mock?'MOCK':(v.configured?'configured':'off')}</span></div>`+
+    `<div class="flex justify-between"><span class="text-slate-400">NDR detection source</span><span class="badge ${v.configured?'b-FIRED':'b-SKIPPED'}">${v.mock?'MOCK':(v.configured?'configured':'off')}</span></div>`+
     `<div class="flex justify-between"><span class="text-slate-400">LLM backend</span><span class="badge ${l.ready&&l.backend!=='none'?'b-FIRED':'b-SKIPPED'}">${l.backend}</span></div>`+
     `<div class="text-[11px] text-slate-500">model tiers: ${l.tiers.simple} / ${l.tiers.moderate} / ${l.tiers.complex}</div>`+
     `<div class="flex justify-between mt-1"><span class="text-slate-400">Egress mode</span><span class="text-slate-200">${d.egress_mode}</span></div>`+
@@ -379,6 +419,19 @@ async function loadSettings(){
   el("set-codex_model_complex").value = d.codex_model_complex||"";
   el("set-envpath").textContent = d.env_file ? ("Saved to "+d.env_file+" (persists across restart; applied live).") : "";
   paintBackendStatus(d.backends);
+  // NDR source
+  el("set-ndr_vendor").value = d.ndr_vendor||"";
+  el("set-ndr_base_url").value = d.ndr_base_url||"";
+  el("set-ndr_api_version").value = d.ndr_api_version||"v3";
+  el("set-ndr_verify_tls").checked = d.ndr_verify_tls!==false;
+  el("set-ndr_mock").checked = !!d.ndr_mock;
+  el("set-ndr_token").value = d.ndr_token||"";             // '********' if a secret is stored
+  el("set-ndr_client_id").value = d.ndr_client_id||"";
+  el("set-ndr_client_secret").value = d.ndr_client_secret||"";
+  const ns = el("ndr-status");
+  if(d.ndr_mock){ ns.className="badge b-FIRED"; ns.textContent="mock"; }
+  else if(d.ndr_configured){ ns.className="badge b-FIRED"; ns.textContent="configured"; }
+  else { ns.className="badge b-SKIPPED"; ns.textContent="off"; }
   backendChange();
 }
 async function saveSettings(){
@@ -394,6 +447,14 @@ async function saveSettings(){
     codex_model_simple: el("set-codex_model_simple").value.trim(),
     codex_model_moderate: el("set-codex_model_moderate").value.trim(),
     codex_model_complex: el("set-codex_model_complex").value.trim(),
+    ndr_vendor: el("set-ndr_vendor").value.trim() || "NDR",
+    ndr_base_url: el("set-ndr_base_url").value.trim(),
+    ndr_api_version: el("set-ndr_api_version").value,
+    ndr_verify_tls: el("set-ndr_verify_tls").checked,
+    ndr_mock: el("set-ndr_mock").checked,
+    ndr_token: el("set-ndr_token").value,
+    ndr_client_id: el("set-ndr_client_id").value.trim(),
+    ndr_client_secret: el("set-ndr_client_secret").value,
   };
   const note = el("set-note"); note.className="text-[12px] text-slate-500"; note.textContent="Saving…";
   const r = await (await fetch("/api/settings",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})).json();

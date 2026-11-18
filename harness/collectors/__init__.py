@@ -1,4 +1,4 @@
 """Detection collectors."""
-from .vectra import VectraCollector
+from .ndr import NDRCollector
 
-__all__ = ["VectraCollector"]
+__all__ = ["NDRCollector"]

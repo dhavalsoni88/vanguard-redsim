@@ -94,7 +94,7 @@ python3 -m venv "$INSTALL_DIR/.venv"
 
 # ---- 5. default .env (only if missing) ----
 if [ ! -f "$INSTALL_DIR/.env" ]; then
-  echo "==> writing default .env (edit it for your lab scopes + Vectra)"
+  echo "==> writing default .env (edit it for your lab scopes + NDR)"
   cat > "$INSTALL_DIR/.env" <<ENV
 REDSIM_DATA_DIR=$DATA_DIR
 REDSIM_LAB_SCOPES=192.168.10.0/24,192.168.20.0/24,10.0.0.0/8
@@ -152,4 +152,4 @@ if [ "$DO_SERVICE" = 1 ]; then
 else
   echo "    Run    : $INSTALL_DIR/.venv/bin/python $INSTALL_DIR/cli.py serve --port $PORT"
 fi
-echo "    Config : edit $INSTALL_DIR/.env (lab scopes + Vectra), then restart"
+echo "    Config : edit $INSTALL_DIR/.env (lab scopes + NDR), then restart"

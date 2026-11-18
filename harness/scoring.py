@@ -1,7 +1,7 @@
 """
 Scoring engine: match a fired scenario against collected detections.
 
-A scenario's expected_detections list the Vectra detection types that SHOULD fire.
+A scenario's expected_detections list the NDR detection types that SHOULD fire.
 We compare (case-insensitive, substring-tolerant) against the detection types the
 collector observed in the window, compute coverage and detection latency, and
 assign an outcome.
@@ -50,7 +50,7 @@ def score_scenario(scenario: Scenario, fire: FireResult,
             technique=scenario.technique, outcome=ScenarioOutcome.UNSCORED,
             fire=fire, expected=scenario.expected_detections,
             observed_types=observed_types,
-            notes="Vectra collector not configured — fire logged, detection not scored.",
+            notes="NDR collector not configured — fire logged, detection not scored.",
         )
 
     matched: List[Detection] = []

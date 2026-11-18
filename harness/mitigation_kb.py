@@ -4,7 +4,7 @@ exploited, and how do I stop it" analysis.
 
 Per ATT&CK technique it records: the tactic, a plain explanation of the
 target-side condition that let the technique land, the preconditions, the
-Vectra detection angle, and concrete target-side mitigations mapped to
+NDR detection angle, and concrete target-side mitigations mapped to
 frameworks (MITRE ATT&CK mitigations M-codes, MITRE D3FEND, NIST CSF 2.0,
 CIS Controls v8).
 

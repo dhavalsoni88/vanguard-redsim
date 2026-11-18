@@ -5,7 +5,7 @@ Per scenario phases:
   FRAME    - resolve scenario + generator
   ENRICH   - allowlist/egress precheck, record the attacking-host identity
   BRANCH   - decide fire vs simulate vs skip (handled inside the generator)
-  EXECUTE  - fire the generator, then dwell, then collect from Vectra, then score
+  EXECUTE  - fire the generator, then dwell, then collect from NDR, then score
   LOG      - persist events, result, and scorecard
 
 This mirrors the Vanguard-Triage orchestrator idiom so the two tools operate the
@@ -18,7 +18,7 @@ import uuid
 from typing import Callable, Dict, List, Optional
 
 from .analysis import build_analysis
-from .collectors import VectraCollector
+from .collectors import NDRCollector
 from .generators import build_registry
 from .inventory import LabInventory
 from .llm_backend import build_backend
@@ -39,7 +39,7 @@ class Orchestrator:
             getattr(settings, "allow_public_targets", False),
         )
         self.generators = build_registry(settings, self.inventory)
-        self.collector = VectraCollector(settings)
+        self.collector = NDRCollector(settings)
         self.backend = build_backend(settings)
         self.store = store
         self.event_sink = event_sink

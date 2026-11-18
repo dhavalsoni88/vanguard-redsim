@@ -1,6 +1,6 @@
-# Vanguard-RedSim — Vectra Network Detection Coverage
+# Vanguard-RedSim — NDR Network Detection Coverage
 
-Mapped against *Understanding Vectra AI Detections* (June 2026), **Network
+Mapped against *common NDR network-detection categories* (June 2026), **Network
 Detections** section (Command & Control, Reconnaissance, Lateral Movement,
 Exfiltration). Cloud / M365 / Azure AD / AWS detections are out of scope for a
 network traffic bench and are excluded.
@@ -15,7 +15,7 @@ network traffic bench and are excluded.
 | – Behavioral | 6 | Needs a baselined environment + real privileged activity over time |
 
 **Reachable today = 58 / 64 = 90.6%.** The only detections a single-shot generator
-*can't* force are the 6 **Privilege Anomaly** detections — those require Vectra to
+*can't* force are the 6 **Privilege Anomaly** detections — those require NDR to
 have learned a host/privilege baseline, which means real admin activity in a running
 environment, not a one-shot attack.
 
@@ -104,7 +104,7 @@ interface. See `scenarios/pcap_reorigin_redteam.yaml`.
 Privilege Anomaly: Unusual Account on Host / Unusual Host / Unusual Service /
 Unusual Service – Insider / Unusual Service from Host / Unusual Trio.
 
-These fire when Vectra observes a deviation from a **learned privilege baseline**.
+These fire when NDR observes a deviation from a **learned privilege baseline**.
 There's no single packet stream that triggers them — they need a running
 environment where the sensor has modeled normal admin/service behavior, then real
 (or scripted-over-days) anomalous privileged access. Flag them honestly in a PoV as

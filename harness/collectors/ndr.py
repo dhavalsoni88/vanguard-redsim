@@ -1,10 +1,10 @@
 """
-Vectra detection collector.
+NDR detection collector.
 
-Pulls detections from the Vectra API within a scenario's time window and
+Pulls detections from the NDR API within a scenario's time window and
 normalizes them to the harness Detection model. Supports both the v2 token auth
 (Authorization: Token <key>) and v3 OAuth2 client-credentials flow. A mock mode
-(VECTRA_MOCK=1) returns canned detections so the full fire->collect->score loop
+(NDR_MOCK=1) returns canned detections so the full fire->collect->score loop
 can be exercised with no appliance.
 
 Only standard detection-read endpoints are used; this is a read-only consumer of
@@ -38,27 +38,27 @@ _MOCK_LIBRARY = {
 }
 
 
-class VectraCollector:
+class NDRCollector:
     def __init__(self, settings) -> None:
         self.s = settings
 
     # ---------- public ----------
     def configured(self) -> bool:
-        return self.s.vectra_configured
+        return self.s.ndr_configured
 
     def collect(self, src_ip: str, dst_ip: str, window_start: float,
                 window_end: float, expected: Optional[List[str]] = None) -> List[Detection]:
         """Return detections touching dst_ip (and/or src_ip) in the window."""
-        if self.s.vectra_mock:
+        if self.s.ndr_mock:
             return self._mock(src_ip, dst_ip, window_start, expected or [])
-        if not self.s.vectra_configured:
+        if not self.s.ndr_configured:
             return []
         if not _HTTPX:  # pragma: no cover
             return []
         try:
             return self._collect_live(src_ip, dst_ip, window_start, window_end)
         except Exception as e:  # pragma: no cover
-            print(f"[vectra] collection error: {e}")
+            print(f"[ndr] collection error: {e}")
             return []
 
     # ---------- mock ----------
@@ -78,7 +78,7 @@ class VectraCollector:
                 detection_id=f"mock-{int(window_start)}-{i}",
                 detection_type=k,
                 category=v["category"],
-                src_ip=dst_ip or src_ip,   # the attacking host becomes the "src" in Vectra
+                src_ip=dst_ip or src_ip,   # the attacking host becomes the "src" in NDR
                 dst_ips=[dst_ip] if dst_ip else [],
                 first_timestamp=window_start + 12 + i * 3,  # ~12s detection latency
                 threat=v["threat"],
@@ -89,36 +89,36 @@ class VectraCollector:
 
     # ---------- live ----------
     def _headers(self, client: "httpx.Client") -> Dict[str, str]:
-        if self.s.vectra_api_version == "v2" and self.s.vectra_token:
-            return {"Authorization": f"Token {self.s.vectra_token}"}
-        if self.s.vectra_token:  # v3 personal access token
-            return {"Authorization": f"Bearer {self.s.vectra_token}"}
+        if self.s.ndr_api_version == "v2" and self.s.ndr_token:
+            return {"Authorization": f"Token {self.s.ndr_token}"}
+        if self.s.ndr_token:  # v3 personal access token
+            return {"Authorization": f"Bearer {self.s.ndr_token}"}
         # v3 OAuth2 client-credentials
         token = self._oauth_token(client)
         return {"Authorization": f"Bearer {token}"}
 
     def _oauth_token(self, client: "httpx.Client") -> str:
-        url = self.s.vectra_base_url.rstrip("/") + "/oauth2/token"
+        url = self.s.ndr_base_url.rstrip("/") + "/oauth2/token"
         resp = client.post(
             url,
             data={"grant_type": "client_credentials"},
-            auth=(self.s.vectra_client_id, self.s.vectra_client_secret),
+            auth=(self.s.ndr_client_id, self.s.ndr_client_secret),
         )
         resp.raise_for_status()
         return resp.json()["access_token"]
 
     def _collect_live(self, src_ip: str, dst_ip: str,
                       window_start: float, window_end: float) -> List[Detection]:
-        base = self.s.vectra_base_url.rstrip("/")
-        path = "/api/v3/detections" if self.s.vectra_api_version == "v3" else "/api/v2.5/detections"
-        with httpx.Client(timeout=30, verify=self.s.vectra_verify_tls) as client:
+        base = self.s.ndr_base_url.rstrip("/")
+        path = "/api/v3/detections" if self.s.ndr_api_version == "v3" else "/api/v2.5/detections"
+        with httpx.Client(timeout=30, verify=self.s.ndr_verify_tls) as client:
             headers = self._headers(client)
             params = {
                 "state": "active",
                 "ordering": "-last_timestamp",
                 "page_size": 200,
             }
-            # Vectra supports src_ip filtering; the attacking host is our fire source.
+            # NDR supports src_ip filtering; the attacking host is our fire source.
             if dst_ip:
                 params["src_ip"] = dst_ip
             resp = client.get(base + path, headers=headers, params=params)

@@ -113,7 +113,7 @@ class TestOrchestratorMock(unittest.TestCase):
     def test_ssh_slice_hit(self):
         s = get_settings()
         s.dry_run = True
-        s.vectra_mock = True
+        s.ndr_mock = True
         s.lab_scopes = "192.168.20.0/24"
         s.egress_mode = "sealed"
         orch = Orchestrator(s)
@@ -260,7 +260,7 @@ class TestAnalysis(unittest.TestCase):
     def test_orchestrator_attaches_analysis(self):
         s = get_settings()
         s.dry_run = True
-        s.vectra_mock = True
+        s.ndr_mock = True
         s.lab_scopes = "192.168.20.0/24"
         s.llm_backend = "none"
         orch = Orchestrator(s)

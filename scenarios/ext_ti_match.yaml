@@ -10,7 +10,7 @@ params:
   command: "curl -s -o /dev/null http://{target}/"
   label: curl
   max_seconds: 150
-expected_detections: ["Threat Intelligence Match", "Vectra Threat Intelligence Match"]
+expected_detections: ["Threat Intelligence Match", "NDR Threat Intelligence Match"]
 dwell_seconds: 90
 complexity: simple
 tags: [extended]

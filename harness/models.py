@@ -15,7 +15,7 @@ class FireStatus(str, Enum):
 
 
 class ScenarioOutcome(str, Enum):
-    HIT = "HIT"            # expected Vectra detection(s) observed
+    HIT = "HIT"            # expected NDR detection(s) observed
     MISS = "MISS"          # fired, but no matching detection in window
     PARTIAL = "PARTIAL"    # some expected detections observed, not all
     NOT_FIRED = "NOT_FIRED"  # did not fire -> cannot be scored
@@ -30,7 +30,7 @@ class Scenario:
     generator: str              # adapter key: ssh_bruteforce | flightsim | pcap_replay | atomic
     target: str                 # IP / host the technique runs against
     params: Dict[str, Any] = field(default_factory=dict)
-    expected_detections: List[str] = field(default_factory=list)  # Vectra detection type names
+    expected_detections: List[str] = field(default_factory=list)  # NDR detection type names
     dwell_seconds: Optional[int] = None
     description: str = ""
     tags: List[str] = field(default_factory=list)
@@ -73,7 +73,7 @@ class FireResult:
 
 @dataclass
 class Detection:
-    """A normalized Vectra detection observed during collection."""
+    """A normalized NDR detection observed during collection."""
     detection_id: str
     detection_type: str
     category: str

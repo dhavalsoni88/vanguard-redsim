@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Offline self-test: exercises the full fire -> collect -> score loop end-to-end
-using dry-run generators + the Vectra mock, with no external tools or appliance.
+using dry-run generators + the NDR mock, with no external tools or appliance.
 """
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ def check(name, cond):
 def main():
     settings = get_settings()
     settings.dry_run = True          # nothing actually fires
-    settings.vectra_mock = True      # score against canned detections
+    settings.ndr_mock = True      # score against canned detections
     settings.lab_scopes = "192.168.10.0/24,192.168.20.0/24"
     settings.egress_mode = "sealed"
 
@@ -105,7 +105,7 @@ def main():
     check("out-of-scope target refused", res_oos.outcome == ScenarioOutcome.NOT_FIRED)
 
     # --- unscored when collector off ---
-    settings.vectra_mock = False
+    settings.ndr_mock = False
     orch2 = Orchestrator(settings)
     orch2._dwell = lambda s: None
     res_uns = orch2.run_scenario(ssh)

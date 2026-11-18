@@ -3,7 +3,7 @@ Vanguard-RedSim — configuration.
 
 Environment-driven settings (pydantic-settings), mirroring the Vanguard-Triage
 pattern so the two tools share an operational idiom. Everything optional degrades
-gracefully: no Vectra token => scenarios still fire and are logged, scoring reports
+gracefully: no NDR token => scenarios still fire and are logged, scoring reports
 "collector not configured"; no hydra/flightsim => the affected generator reports
 SKIPPED with a clear reason instead of crashing.
 """
@@ -15,7 +15,7 @@ from typing import List, Optional
 
 try:
     from pydantic_settings import BaseSettings, SettingsConfigDict
-    from pydantic import Field, field_validator
+    from pydantic import Field, field_validator, AliasChoices
     _PYDANTIC = True
 except Exception:  # pragma: no cover - fallback if pydantic-settings absent
     _PYDANTIC = False
@@ -43,14 +43,16 @@ if _PYDANTIC:
         # "controlled" => limited egress allowed (e.g. flightsim default sink)
         egress_mode: str = Field(default="sealed", alias="REDSIM_EGRESS_MODE")
 
-        # --- Vectra API (detection collector) ---
-        vectra_base_url: Optional[str] = Field(default=None, alias="VECTRA_BASE_URL")
-        vectra_api_version: str = Field(default="v3", alias="VECTRA_API_VERSION")  # v2|v3
-        vectra_token: Optional[str] = Field(default=None, alias="VECTRA_API_TOKEN")
-        vectra_client_id: Optional[str] = Field(default=None, alias="VECTRA_CLIENT_ID")
-        vectra_client_secret: Optional[str] = Field(default=None, alias="VECTRA_CLIENT_SECRET")
-        vectra_verify_tls: bool = Field(default=True, alias="VECTRA_VERIFY_TLS")
-        vectra_mock: bool = Field(default=False, alias="VECTRA_MOCK")
+        # --- NDR detection source (vendor-neutral; e.g. Vectra, Darktrace, any
+        #     REST API that returns detections). Old VECTRA_* env vars still work. ---
+        ndr_vendor: str = Field(default="NDR", alias="REDSIM_NDR_VENDOR")  # display label only
+        ndr_base_url: Optional[str] = Field(default=None, validation_alias=AliasChoices("NDR_BASE_URL", "VECTRA_BASE_URL"))
+        ndr_api_version: str = Field(default="v3", validation_alias=AliasChoices("NDR_API_VERSION", "VECTRA_API_VERSION"))  # v2|v3
+        ndr_token: Optional[str] = Field(default=None, validation_alias=AliasChoices("NDR_API_TOKEN", "VECTRA_API_TOKEN"))
+        ndr_client_id: Optional[str] = Field(default=None, validation_alias=AliasChoices("NDR_CLIENT_ID", "VECTRA_CLIENT_ID"))
+        ndr_client_secret: Optional[str] = Field(default=None, validation_alias=AliasChoices("NDR_CLIENT_SECRET", "VECTRA_CLIENT_SECRET"))
+        ndr_verify_tls: bool = Field(default=True, validation_alias=AliasChoices("NDR_VERIFY_TLS", "VECTRA_VERIFY_TLS"))
+        ndr_mock: bool = Field(default=False, validation_alias=AliasChoices("NDR_MOCK", "VECTRA_MOCK"))
 
         # --- Tool paths (external, established tools we orchestrate) ---
         hydra_path: str = Field(default="hydra", alias="REDSIM_HYDRA_PATH")
@@ -95,7 +97,7 @@ if _PYDANTIC:
             v = (v or "sealed").lower()
             return v if v in {"sealed", "controlled"} else "sealed"
 
-        @field_validator("vectra_api_version")
+        @field_validator("ndr_api_version")
         @classmethod
         def _apiver(cls, v: str) -> str:
             v = (v or "v3").lower()
@@ -134,12 +136,12 @@ if _PYDANTIC:
                 return fallback
 
         @property
-        def vectra_configured(self) -> bool:
-            if self.vectra_mock:
+        def ndr_configured(self) -> bool:
+            if self.ndr_mock:
                 return True
-            if not self.vectra_base_url:
+            if not self.ndr_base_url:
                 return False
-            return bool(self.vectra_token or (self.vectra_client_id and self.vectra_client_secret))
+            return bool(self.ndr_token or (self.ndr_client_id and self.ndr_client_secret))
 
 else:  # pragma: no cover - minimal env-only fallback
 
@@ -149,13 +151,17 @@ else:  # pragma: no cover - minimal env-only fallback
             self.lab_scopes = os.environ.get("REDSIM_LAB_SCOPES", _DEFAULT_LAB_SCOPES)
             self.allow_public_targets = os.environ.get("REDSIM_ALLOW_PUBLIC_TARGETS", "0") in {"1", "true", "True"}
             self.egress_mode = os.environ.get("REDSIM_EGRESS_MODE", "sealed").lower()
-            self.vectra_base_url = os.environ.get("VECTRA_BASE_URL")
-            self.vectra_api_version = os.environ.get("VECTRA_API_VERSION", "v3").lower()
-            self.vectra_token = os.environ.get("VECTRA_API_TOKEN")
-            self.vectra_client_id = os.environ.get("VECTRA_CLIENT_ID")
-            self.vectra_client_secret = os.environ.get("VECTRA_CLIENT_SECRET")
-            self.vectra_verify_tls = os.environ.get("VECTRA_VERIFY_TLS", "1") in {"1", "true", "True"}
-            self.vectra_mock = os.environ.get("VECTRA_MOCK", "0") in {"1", "true", "True"}
+            # NDR_* preferred, VECTRA_* kept as backward-compatible fallback
+            def _ndr(primary, legacy, default=None):
+                return os.environ.get(primary, os.environ.get(legacy, default))
+            self.ndr_vendor = os.environ.get("REDSIM_NDR_VENDOR", "NDR")
+            self.ndr_base_url = _ndr("NDR_BASE_URL", "VECTRA_BASE_URL")
+            self.ndr_api_version = (_ndr("NDR_API_VERSION", "VECTRA_API_VERSION", "v3")).lower()
+            self.ndr_token = _ndr("NDR_API_TOKEN", "VECTRA_API_TOKEN")
+            self.ndr_client_id = _ndr("NDR_CLIENT_ID", "VECTRA_CLIENT_ID")
+            self.ndr_client_secret = _ndr("NDR_CLIENT_SECRET", "VECTRA_CLIENT_SECRET")
+            self.ndr_verify_tls = _ndr("NDR_VERIFY_TLS", "VECTRA_VERIFY_TLS", "1") in {"1", "true", "True"}
+            self.ndr_mock = _ndr("NDR_MOCK", "VECTRA_MOCK", "0") in {"1", "true", "True"}
             self.hydra_path = os.environ.get("REDSIM_HYDRA_PATH", "hydra")
             self.flightsim_path = os.environ.get("REDSIM_FLIGHTSIM_PATH", "flightsim")
             self.tcpreplay_path = os.environ.get("REDSIM_TCPREPLAY_PATH", "tcpreplay")
@@ -207,12 +213,12 @@ else:  # pragma: no cover - minimal env-only fallback
                 return fb
 
         @property
-        def vectra_configured(self):
-            if self.vectra_mock:
+        def ndr_configured(self):
+            if self.ndr_mock:
                 return True
-            if not self.vectra_base_url:
+            if not self.ndr_base_url:
                 return False
-            return bool(self.vectra_token or (self.vectra_client_id and self.vectra_client_secret))
+            return bool(self.ndr_token or (self.ndr_client_id and self.ndr_client_secret))
 
 
 _settings: Optional["Settings"] = None
