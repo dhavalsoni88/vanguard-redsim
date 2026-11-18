@@ -198,6 +198,34 @@ class TestCodexBackend(unittest.TestCase):
         s.codex_cli = "codex"
 
 
+class TestBackendAuth(unittest.TestCase):
+    def test_api_key_mode_requires_key(self):
+        from harness.llm_backend import ClaudeCodeBackend
+        s = get_settings()
+        s.claude_auth = "api_key"
+        s.anthropic_api_key = None
+        ok, info = ClaudeCodeBackend(s).available()
+        self.assertFalse(ok)
+        self.assertIn("API-key", info)
+        s.anthropic_api_key = "sk-ant-x"
+        # availability now depends only on CLI presence (key is set)
+        s.claude_auth = "subscription"
+        s.anthropic_api_key = None
+
+    def test_api_key_injected_into_env(self):
+        from harness.llm_backend import ClaudeCodeBackend
+        s = get_settings()
+        s.claude_auth = "api_key"
+        s.anthropic_api_key = "sk-ant-ENVTEST"
+        env = ClaudeCodeBackend(s)._env()
+        self.assertEqual(env.get("ANTHROPIC_API_KEY"), "sk-ant-ENVTEST")
+        s.claude_auth = "subscription"
+        s.anthropic_api_key = None
+        # subscription mode does not inject a key
+        self.assertNotIn("ANTHROPIC_API_KEY", {k: v for k, v in ClaudeCodeBackend(s)._env().items()
+                                               if k == "ANTHROPIC_API_KEY" and v})
+
+
 class TestSettingsPersistence(unittest.TestCase):
     def test_env_roundtrip_and_reload(self):
         import tempfile, config

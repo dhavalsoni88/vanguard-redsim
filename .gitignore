@@ -1,8 +1,0 @@
-__pycache__/
-*.pyc
-data/
-.env
-venv/
-appliance/*.qcow2
-appliance/*.img
-appliance/vanguard-redsim.gns3a

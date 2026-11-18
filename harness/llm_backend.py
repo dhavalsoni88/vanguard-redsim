@@ -21,11 +21,12 @@ analysis narrative is opt-in per run (see REDSIM_EXPLAIN_DEFAULT / --explain).
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Optional, Tuple
+from typing import Dict, Optional, Tuple
 
 
 @dataclass
@@ -66,11 +67,22 @@ class ClaudeCodeBackend(LLMBackend):
     def __init__(self, settings) -> None:
         self.s = settings
 
+    def _api_key_mode(self) -> bool:
+        return getattr(self.s, "claude_auth", "subscription") == "api_key"
+
     def available(self) -> Tuple[bool, str]:
         path = shutil.which(self.s.claude_cli)
         if not path:
             return False, f"'{self.s.claude_cli}' CLI not found on PATH"
+        if self._api_key_mode() and not getattr(self.s, "anthropic_api_key", None):
+            return False, "API-key mode selected but ANTHROPIC_API_KEY is not set"
         return True, path
+
+    def _env(self) -> Dict[str, str]:
+        env = dict(os.environ)
+        if self._api_key_mode() and getattr(self.s, "anthropic_api_key", None):
+            env["ANTHROPIC_API_KEY"] = self.s.anthropic_api_key
+        return env
 
     def _model(self, complexity: str) -> str:
         return self.s.model_for_complexity(complexity)
@@ -95,7 +107,8 @@ class ClaudeCodeBackend(LLMBackend):
 
         try:
             proc = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=self.s.llm_timeout
+                cmd, capture_output=True, text=True, timeout=self.s.llm_timeout,
+                env=self._env(),
             )
         except subprocess.TimeoutExpired:
             return LLMResult(ok=False, model=model,
@@ -148,11 +161,22 @@ class CodexBackend(LLMBackend):
     def __init__(self, settings) -> None:
         self.s = settings
 
+    def _api_key_mode(self) -> bool:
+        return getattr(self.s, "codex_auth", "subscription") == "api_key"
+
     def available(self) -> Tuple[bool, str]:
         path = shutil.which(self.s.codex_cli)
         if not path:
             return False, f"'{self.s.codex_cli}' CLI not found on PATH"
+        if self._api_key_mode() and not getattr(self.s, "openai_api_key", None):
+            return False, "API-key mode selected but OPENAI_API_KEY is not set"
         return True, path
+
+    def _env(self) -> Dict[str, str]:
+        env = dict(os.environ)
+        if self._api_key_mode() and getattr(self.s, "openai_api_key", None):
+            env["OPENAI_API_KEY"] = self.s.openai_api_key
+        return env
 
     def _model(self, complexity: str) -> str:
         return self.s.codex_model_for_complexity(complexity)
@@ -173,7 +197,8 @@ class CodexBackend(LLMBackend):
 
         try:
             proc = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=self.s.llm_timeout
+                cmd, capture_output=True, text=True, timeout=self.s.llm_timeout,
+                env=self._env(),
             )
         except subprocess.TimeoutExpired:
             return LLMResult(ok=False, model=model,

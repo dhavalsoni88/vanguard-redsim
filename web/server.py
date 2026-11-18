@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shutil
+import subprocess
 import time
 import uuid
 from dataclasses import replace
@@ -137,9 +139,12 @@ def _backend_probe() -> Dict[str, Any]:
     from harness.llm_backend import ClaudeCodeBackend, CodexBackend
     s = get_settings()
     out = {}
+    auth = {"claude_code": (getattr(s, "claude_auth", "subscription"), bool(getattr(s, "anthropic_api_key", None))),
+            "codex": (getattr(s, "codex_auth", "subscription"), bool(getattr(s, "openai_api_key", None)))}
     for key, be in (("claude_code", ClaudeCodeBackend(s)), ("codex", CodexBackend(s))):
         ok, info = be.available()
-        out[key] = {"ready": ok, "info": info}
+        method, has_key = auth[key]
+        out[key] = {"ready": ok, "info": info, "auth": method, "has_key": has_key}
     return out
 
 
@@ -157,6 +162,10 @@ async def api_settings_get() -> dict:
         "codex_model_simple": s.codex_model_simple,
         "codex_model_moderate": s.codex_model_moderate,
         "codex_model_complex": s.codex_model_complex,
+        "claude_auth": getattr(s, "claude_auth", "subscription"),
+        "anthropic_api_key": "********" if getattr(s, "anthropic_api_key", None) else "",
+        "codex_auth": getattr(s, "codex_auth", "subscription"),
+        "openai_api_key": "********" if getattr(s, "openai_api_key", None) else "",
         "explain_default": s.explain_default,
         "llm_timeout": s.llm_timeout,
         "backends": _backend_probe(),
@@ -184,6 +193,10 @@ class SettingsReq(BaseModel):
     codex_model_simple: Optional[str] = None
     codex_model_moderate: Optional[str] = None
     codex_model_complex: Optional[str] = None
+    claude_auth: Optional[str] = None
+    anthropic_api_key: Optional[str] = None
+    codex_auth: Optional[str] = None
+    openai_api_key: Optional[str] = None
     explain_default: Optional[bool] = None
     llm_timeout: Optional[int] = None
     # NDR detection source
@@ -208,6 +221,10 @@ _SETTINGS_ENV = {
     "codex_model_simple": "REDSIM_CODEX_MODEL_SIMPLE",
     "codex_model_moderate": "REDSIM_CODEX_MODEL_MODERATE",
     "codex_model_complex": "REDSIM_CODEX_MODEL_COMPLEX",
+    "claude_auth": "REDSIM_CLAUDE_AUTH",
+    "anthropic_api_key": "ANTHROPIC_API_KEY",
+    "codex_auth": "REDSIM_CODEX_AUTH",
+    "openai_api_key": "OPENAI_API_KEY",
     "explain_default": "REDSIM_EXPLAIN_DEFAULT",
     "llm_timeout": "REDSIM_LLM_TIMEOUT",
     "ndr_vendor": "REDSIM_NDR_VENDOR",
@@ -220,8 +237,8 @@ _SETTINGS_ENV = {
     "ndr_mock": "NDR_MOCK",
 }
 _VALID_BACKENDS = {"none", "claude_code", "codex"}
-# NDR secret fields: a masked value ('****') from the GET must NOT overwrite the stored secret
-_NDR_SECRET_FIELDS = {"ndr_token", "ndr_client_secret"}
+# secret fields: a masked value ('****') echoed from GET must NOT overwrite the stored secret
+_NDR_SECRET_FIELDS = {"ndr_token", "ndr_client_secret", "anthropic_api_key", "openai_api_key"}
 
 
 @app.post("/api/settings")
@@ -269,6 +286,43 @@ async def api_settings_post(req: SettingsReq) -> dict:
         "active_backend_info": active["info"],
         "backends": probe,
     }
+
+
+class LogoutReq(BaseModel):
+    backend: str  # "claude_code" | "codex"
+
+
+@app.post("/api/backend/logout")
+async def api_backend_logout(req: LogoutReq) -> dict:
+    """Disconnect a backend. In api_key mode: clear the stored key. In
+    subscription mode: run the CLI's own `logout` so the saved OAuth creds
+    are removed on the appliance."""
+    s = get_settings()
+    be = req.backend
+    if be == "claude_code":
+        cli, auth, key_env = s.claude_cli, getattr(s, "claude_auth", "subscription"), "ANTHROPIC_API_KEY"
+    elif be == "codex":
+        cli, auth, key_env = s.codex_cli, getattr(s, "codex_auth", "subscription"), "OPENAI_API_KEY"
+    else:
+        return {"error": f"unknown backend '{be}'"}
+
+    if auth == "api_key":
+        try:
+            apply_env_updates({key_env: ""})
+        except Exception as e:
+            return {"error": f"could not clear key: {e}"}
+        reload_settings()
+        return {"ok": True, "detail": "API key cleared.", "backends": _backend_probe()}
+
+    # subscription: run `<cli> logout`
+    if not shutil.which(cli):
+        return {"error": f"'{cli}' CLI not found on PATH — nothing to log out."}
+    try:
+        proc = subprocess.run([cli, "logout"], capture_output=True, text=True, timeout=30)
+    except Exception as e:
+        return {"error": f"{cli} logout failed: {e}"}
+    msg = (proc.stdout or proc.stderr or "").strip()[-200:] or "logged out"
+    return {"ok": proc.returncode == 0, "detail": msg, "backends": _backend_probe()}
 
 
 @app.get("/api/runs")

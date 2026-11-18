@@ -281,19 +281,27 @@ Open the console → **⚙ Settings** tab:
 4. **Save & apply.** It writes to the appliance's `.env` **and** applies immediately —
    no restart. The next fire with Explain uses the new backend.
 
-### One-time login on the appliance
+### Two sign-in methods (both in the Settings tab)
 
-The GUI can't do an interactive OAuth login for you, so once per appliance, on its
-console (GNS3 console button → serial login `redsim`/`vanguard`), run **one** of:
+Each backend has a **Sign-in method** selector:
 
-```bash
-claude login     # for the Claude Code backend  (Pro/Max)
-codex  login     # for the ChatGPT Codex backend (Plus/Pro)
-```
+- **API key** — paste an Anthropic (`ANTHROPIC_API_KEY`) or OpenAI (`OPENAI_API_KEY`)
+  key and Save. Fully configured from the GUI, no console step. The key is stored
+  write-only (shows as `********`, never echoed back). **Disconnect / Log out**
+  clears it. Use this for one-field setup or for whoever runs the tool with an API key.
+- **Subscription** — runs under your Claude Pro/Max or ChatGPT Plus/Pro sign-in with
+  no API key. This needs a **one-time interactive login on the appliance console**
+  (GNS3 console → login `redsim`/`vanguard`), because the OAuth flow redirects to
+  localhost and a web page can't complete it for a headless box:
+  ```bash
+  claude login     # Claude Code backend  (Pro/Max)
+  codex  login     # ChatGPT Codex backend (Plus/Pro)
+  ```
+  The GUI still shows live **detected/not found** status and a **Disconnect / Log out**
+  button (runs `claude logout` / `codex logout`).
 
-Then the Settings badge flips to **detected** and narratives work. If the badge says
-**not found**, the CLI isn't installed on the appliance — install it
-(`npm i -g @anthropic-ai/claude-code` or OpenAI's `codex` per their docs), or point
+If a backend shows **not found**, its CLI isn't installed on the appliance — install
+it (`npm i -g @anthropic-ai/claude-code`, or OpenAI's `codex` per their docs) or point
 the **CLI command** field at its full path.
 
 ### Or configure it from the CLI / .env

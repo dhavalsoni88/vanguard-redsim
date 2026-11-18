@@ -161,14 +161,26 @@
           <div class="text-[13px] font-medium text-slate-200">Claude Code</div>
           <span id="status-claude_code" class="badge b-SKIPPED">checking…</span>
         </div>
-        <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
-          <label><span class="lbl">CLI command</span><input id="set-claude_cli" class="inp" placeholder="claude"/></label>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-3">
+          <label><span class="lbl">Sign-in method</span>
+            <select id="set-claude_auth" class="inp" onchange="authChange('claude_code')">
+              <option value="subscription">Subscription (claude login)</option>
+              <option value="api_key">API key</option>
+            </select></label>
+          <label class="md:col-span-2 claude_code-apikey hidden"><span class="lbl">Anthropic API key</span>
+            <input id="set-anthropic_api_key" type="password" class="inp" placeholder="sk-ant-… (leave blank to keep)"/></label>
+          <label class="md:col-span-2 claude_code-sub"><span class="lbl">CLI command</span><input id="set-claude_cli" class="inp" placeholder="claude"/></label>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
           <label><span class="lbl">Model · simple</span><input id="set-model_simple" class="inp" placeholder="haiku"/></label>
           <label><span class="lbl">Model · moderate</span><input id="set-model_moderate" class="inp" placeholder="sonnet"/></label>
           <label><span class="lbl">Model · complex</span><input id="set-model_complex" class="inp" placeholder="opus"/></label>
         </div>
-        <p class="text-[11px] text-slate-500 mt-3">Sign in once on the appliance: <code class="text-slate-400">claude login</code> (Pro/Max).
-          Models accept aliases (haiku/sonnet/opus/fable) or full model IDs. Simpler attacks use the cheaper tier.</p>
+        <div class="flex items-center gap-3 mt-3">
+          <button onclick="logoutBackend('claude_code')" class="text-rose-300 hover:text-rose-200 text-[12px] px-3 py-1.5 rounded border border-rose-900/60">Disconnect / Log out</button>
+          <span class="claude_code-sub text-[11px] text-slate-500">Subscription: run <code class="text-slate-400">claude login</code> once on the appliance console (OAuth can't be done from this page).</span>
+          <span class="claude_code-apikey hidden text-[11px] text-slate-500">API key: paste it and Save — fully configured here, no console step.</span>
+        </div>
       </div>
 
       <!-- Codex pane -->
@@ -177,15 +189,26 @@
           <div class="text-[13px] font-medium text-slate-200">ChatGPT Codex</div>
           <span id="status-codex" class="badge b-SKIPPED">checking…</span>
         </div>
-        <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
-          <label><span class="lbl">CLI command</span><input id="set-codex_cli" class="inp" placeholder="codex"/></label>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-3">
+          <label><span class="lbl">Sign-in method</span>
+            <select id="set-codex_auth" class="inp" onchange="authChange('codex')">
+              <option value="subscription">Subscription (codex login)</option>
+              <option value="api_key">API key</option>
+            </select></label>
+          <label class="md:col-span-2 codex-apikey hidden"><span class="lbl">OpenAI API key</span>
+            <input id="set-openai_api_key" type="password" class="inp" placeholder="sk-… (leave blank to keep)"/></label>
+          <label class="md:col-span-2 codex-sub"><span class="lbl">CLI command</span><input id="set-codex_cli" class="inp" placeholder="codex"/></label>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
           <label><span class="lbl">Model · simple</span><input id="set-codex_model_simple" class="inp" placeholder="(codex default)"/></label>
           <label><span class="lbl">Model · moderate</span><input id="set-codex_model_moderate" class="inp" placeholder="(codex default)"/></label>
           <label><span class="lbl">Model · complex</span><input id="set-codex_model_complex" class="inp" placeholder="(codex default)"/></label>
         </div>
-        <p class="text-[11px] text-slate-500 mt-3">Sign in once on the appliance: <code class="text-slate-400">codex login</code> (ChatGPT Plus/Pro).
-          Leave model fields blank to let Codex pick its default, or set e.g. <code class="text-slate-400">gpt-5-codex</code>.
-          Runs as <code class="text-slate-400">codex exec</code>, read-only sandbox, no repo writes.</p>
+        <div class="flex items-center gap-3 mt-3">
+          <button onclick="logoutBackend('codex')" class="text-rose-300 hover:text-rose-200 text-[12px] px-3 py-1.5 rounded border border-rose-900/60">Disconnect / Log out</button>
+          <span class="codex-sub text-[11px] text-slate-500">Subscription: run <code class="text-slate-400">codex login</code> once on the appliance console.</span>
+          <span class="codex-apikey hidden text-[11px] text-slate-500">API key: paste it and Save — no console step.</span>
+        </div>
       </div>
 
       <div id="pane-none" class="backend-pane text-[12px] text-slate-500 mb-3 hidden">
@@ -395,6 +418,19 @@ function backendChange(){
   document.querySelectorAll(".backend-pane").forEach(p=>p.classList.add("hidden"));
   const pane = el("pane-"+b); if(pane) pane.classList.remove("hidden");
 }
+function authChange(be){
+  const m = el("set-"+(be==="claude_code"?"claude":"codex")+"_auth").value;
+  document.querySelectorAll("."+be+"-apikey").forEach(e=>e.classList.toggle("hidden", m!=="api_key"));
+  document.querySelectorAll("."+be+"-sub").forEach(e=>e.classList.toggle("hidden", m!=="subscription"));
+}
+async function logoutBackend(be){
+  if(!confirm("Disconnect "+(be==="codex"?"ChatGPT Codex":"Claude")+"? (clears the API key, or runs the CLI logout)")) return;
+  const r = await (await fetch("/api/backend/logout",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({backend:be})})).json();
+  const note = el("set-note");
+  if(r.error){ note.className="text-[12px] text-rose-400"; note.textContent=r.error; }
+  else { note.className="text-[12px] text-emerald-400"; note.textContent="Disconnected: "+(r.detail||"done"); if(r.backends) paintBackendStatus(r.backends); }
+  loadSettings();
+}
 function paintBackendStatus(backends){
   for(const k of ["claude_code","codex"]){
     const span = el("status-"+k); if(!span||!backends||!backends[k]) continue;
@@ -417,6 +453,11 @@ async function loadSettings(){
   el("set-codex_model_simple").value = d.codex_model_simple||"";
   el("set-codex_model_moderate").value = d.codex_model_moderate||"";
   el("set-codex_model_complex").value = d.codex_model_complex||"";
+  el("set-claude_auth").value = d.claude_auth||"subscription";
+  el("set-codex_auth").value = d.codex_auth||"subscription";
+  el("set-anthropic_api_key").value = d.anthropic_api_key||"";
+  el("set-openai_api_key").value = d.openai_api_key||"";
+  authChange("claude_code"); authChange("codex");
   el("set-envpath").textContent = d.env_file ? ("Saved to "+d.env_file+" (persists across restart; applied live).") : "";
   paintBackendStatus(d.backends);
   // NDR source
@@ -447,6 +488,10 @@ async function saveSettings(){
     codex_model_simple: el("set-codex_model_simple").value.trim(),
     codex_model_moderate: el("set-codex_model_moderate").value.trim(),
     codex_model_complex: el("set-codex_model_complex").value.trim(),
+    claude_auth: el("set-claude_auth").value,
+    codex_auth: el("set-codex_auth").value,
+    anthropic_api_key: el("set-anthropic_api_key").value,
+    openai_api_key: el("set-openai_api_key").value,
     ndr_vendor: el("set-ndr_vendor").value.trim() || "NDR",
     ndr_base_url: el("set-ndr_base_url").value.trim(),
     ndr_api_version: el("set-ndr_api_version").value,

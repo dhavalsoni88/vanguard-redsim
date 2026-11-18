@@ -80,6 +80,11 @@ if _PYDANTIC:
         codex_model_simple: str = Field(default="", alias="REDSIM_CODEX_MODEL_SIMPLE")
         codex_model_moderate: str = Field(default="", alias="REDSIM_CODEX_MODEL_MODERATE")
         codex_model_complex: str = Field(default="", alias="REDSIM_CODEX_MODEL_COMPLEX")
+        # auth method per backend: "subscription" (CLI login) or "api_key"
+        claude_auth: str = Field(default="subscription", alias="REDSIM_CLAUDE_AUTH")
+        anthropic_api_key: Optional[str] = Field(default=None, alias="ANTHROPIC_API_KEY")
+        codex_auth: str = Field(default="subscription", alias="REDSIM_CODEX_AUTH")
+        openai_api_key: Optional[str] = Field(default=None, alias="OPENAI_API_KEY")
         # whether the AI narrative runs by default (off conserves subscription usage)
         explain_default: bool = Field(default=False, alias="REDSIM_EXPLAIN_DEFAULT")
         llm_timeout: int = Field(default=120, alias="REDSIM_LLM_TIMEOUT")
@@ -178,6 +183,10 @@ else:  # pragma: no cover - minimal env-only fallback
             self.codex_model_simple = os.environ.get("REDSIM_CODEX_MODEL_SIMPLE", "")
             self.codex_model_moderate = os.environ.get("REDSIM_CODEX_MODEL_MODERATE", "")
             self.codex_model_complex = os.environ.get("REDSIM_CODEX_MODEL_COMPLEX", "")
+            self.claude_auth = os.environ.get("REDSIM_CLAUDE_AUTH", "subscription")
+            self.anthropic_api_key = os.environ.get("ANTHROPIC_API_KEY")
+            self.codex_auth = os.environ.get("REDSIM_CODEX_AUTH", "subscription")
+            self.openai_api_key = os.environ.get("OPENAI_API_KEY")
             self.explain_default = os.environ.get("REDSIM_EXPLAIN_DEFAULT", "0") in {"1", "true", "True"}
             self.llm_timeout = int(os.environ.get("REDSIM_LLM_TIMEOUT", "120"))
             self.default_dwell_seconds = int(os.environ.get("REDSIM_DWELL_SECONDS", "90"))
