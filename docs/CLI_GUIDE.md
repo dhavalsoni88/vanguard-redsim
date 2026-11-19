@@ -315,3 +315,18 @@ The same settings are plain env vars (see §7): set `REDSIM_LLM_BACKEND=claude_c
 or `=codex`, the matching model tiers, and `REDSIM_EXPLAIN_DEFAULT=1`, then
 `systemctl restart vanguard-redsim`. Add `--explain` to any `run`/`suite` to force the
 narrative for a single invocation.
+
+## Guardrails (loop breaker + AI budget)
+
+Two safety nets, editable under **Settings → Guardrails** (or `.env`):
+
+- **Loop circuit breaker** (`REDSIM_LOOP_THRESHOLD`, default 3): each scenario attempt is hashed
+  (generator + technique + target + params). If the same action repeats with no new detection,
+  it counts as stale; after N stale repeats within one run it is skipped and logged as a
+  `GUARDRAIL` event instead of firing again.
+- **Per-run AI budget** (`REDSIM_MAX_LLM_CALLS` 20, `REDSIM_MAX_TOKENS_PER_RUN` 80000 estimated,
+  `REDSIM_MAX_PROMPT_CHARS` 12000): when a cap is hit the narrative is skipped and the built-in
+  analysis is kept, so the run still completes at zero AI cost. Subscription CLIs don't report
+  usage, so tokens are estimated (~4 chars/token).
+- `REDSIM_RUN_TTL` (default 0 = off) stops firing new scenarios after N seconds.
+- `REDSIM_GUARDRAILS=0` disables everything; a limit of 0 means unlimited.

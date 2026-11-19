@@ -89,6 +89,14 @@ if _PYDANTIC:
         explain_default: bool = Field(default=False, alias="REDSIM_EXPLAIN_DEFAULT")
         llm_timeout: int = Field(default=120, alias="REDSIM_LLM_TIMEOUT")
 
+        # --- Guardrails: loop circuit breaker + per-run AI budget (0 = unlimited) ---
+        guardrails_enabled: bool = Field(default=True, alias="REDSIM_GUARDRAILS")
+        loop_threshold: int = Field(default=3, alias="REDSIM_LOOP_THRESHOLD")
+        max_llm_calls: int = Field(default=20, alias="REDSIM_MAX_LLM_CALLS")
+        max_tokens_per_run: int = Field(default=80000, alias="REDSIM_MAX_TOKENS_PER_RUN")
+        max_prompt_chars: int = Field(default=12000, alias="REDSIM_MAX_PROMPT_CHARS")
+        run_ttl_seconds: int = Field(default=0, alias="REDSIM_RUN_TTL")
+
         # --- Timing ---
         default_dwell_seconds: int = Field(default=90, alias="REDSIM_DWELL_SECONDS")
         collect_pad_seconds: int = Field(default=30, alias="REDSIM_COLLECT_PAD_SECONDS")
@@ -189,6 +197,12 @@ else:  # pragma: no cover - minimal env-only fallback
             self.openai_api_key = os.environ.get("OPENAI_API_KEY")
             self.explain_default = os.environ.get("REDSIM_EXPLAIN_DEFAULT", "0") in {"1", "true", "True"}
             self.llm_timeout = int(os.environ.get("REDSIM_LLM_TIMEOUT", "120"))
+            self.guardrails_enabled = os.environ.get("REDSIM_GUARDRAILS", "1") in {"1", "true", "True"}
+            self.loop_threshold = int(os.environ.get("REDSIM_LOOP_THRESHOLD", "3"))
+            self.max_llm_calls = int(os.environ.get("REDSIM_MAX_LLM_CALLS", "20"))
+            self.max_tokens_per_run = int(os.environ.get("REDSIM_MAX_TOKENS_PER_RUN", "80000"))
+            self.max_prompt_chars = int(os.environ.get("REDSIM_MAX_PROMPT_CHARS", "12000"))
+            self.run_ttl_seconds = int(os.environ.get("REDSIM_RUN_TTL", "0"))
             self.default_dwell_seconds = int(os.environ.get("REDSIM_DWELL_SECONDS", "90"))
             self.collect_pad_seconds = int(os.environ.get("REDSIM_COLLECT_PAD_SECONDS", "30"))
             self.dry_run = os.environ.get("REDSIM_DRY_RUN", "0") in {"1", "true", "True"}

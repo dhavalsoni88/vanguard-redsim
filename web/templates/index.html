@@ -153,6 +153,18 @@
         <label class="md:col-span-1 flex items-end gap-2 pb-1">
           <input id="set-explain" type="checkbox" class="w-4 h-4"/>
           <span class="text-[13px] text-slate-300">Run narrative by default</span></label>
+        <div class="md:col-span-4 mt-2 pt-3 border-t border-slate-800">
+          <div class="text-[12px] text-slate-400 mb-2">Guardrails — loop circuit breaker &amp; per-run AI budget (0 = unlimited / off)</div>
+          <div class="grid grid-cols-2 md:grid-cols-5 gap-3">
+            <label class="flex items-end gap-2 pb-1"><input id="set-guard" type="checkbox" class="w-4 h-4"/>
+              <span class="text-[13px] text-slate-300">Enabled</span></label>
+            <label><span class="lbl">Loop threshold</span><input id="set-loop" type="number" min="0" class="inp"/></label>
+            <label><span class="lbl">Max AI calls / run</span><input id="set-maxcalls" type="number" min="0" class="inp"/></label>
+            <label><span class="lbl">Max est. tokens / run</span><input id="set-maxtok" type="number" min="0" class="inp"/></label>
+            <label><span class="lbl">Run TTL (s)</span><input id="set-ttl" type="number" min="0" class="inp"/></label>
+          </div>
+          <div class="text-[11px] text-slate-500 mt-1">Same action repeated with no new detection trips the breaker and is skipped. When the AI budget is hit, the run completes with the built-in analysis only.</div>
+        </div>
       </div>
 
       <!-- Claude pane -->
@@ -475,6 +487,11 @@ async function loadSettings(){
   const d = await (await fetch("/api/settings")).json();
   el("set-backend").value = d.llm_backend;
   el("set-timeout").value = d.llm_timeout;
+  el("set-guard").checked = d.guardrails_enabled !== false;
+  el("set-loop").value = d.loop_threshold ?? 3;
+  el("set-maxcalls").value = d.max_llm_calls ?? 20;
+  el("set-maxtok").value = d.max_tokens_per_run ?? 80000;
+  el("set-ttl").value = d.run_ttl_seconds ?? 0;
   el("set-explain").checked = !!d.explain_default;
   el("set-claude_cli").value = d.claude_cli||"";
   el("set-model_simple").value = d.model_simple||"";
@@ -510,6 +527,11 @@ async function saveSettings(){
   const body = {
     llm_backend: el("set-backend").value,
     llm_timeout: parseInt(el("set-timeout").value||"120"),
+    guardrails_enabled: el("set-guard").checked,
+    loop_threshold: parseInt(el("set-loop").value||"3"),
+    max_llm_calls: parseInt(el("set-maxcalls").value||"20"),
+    max_tokens_per_run: parseInt(el("set-maxtok").value||"80000"),
+    run_ttl_seconds: parseInt(el("set-ttl").value||"0"),
     explain_default: el("set-explain").checked,
     claude_cli: el("set-claude_cli").value.trim(),
     model_simple: el("set-model_simple").value.trim(),

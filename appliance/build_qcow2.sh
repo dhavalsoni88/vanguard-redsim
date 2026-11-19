@@ -81,7 +81,16 @@ SRC_TAR="$(mktemp -t redsim-src-XXXX).tar.gz"
 tar -czf "$SRC_TAR" -C "$REPO" \
   --exclude='appliance/*.qcow2' --exclude='appliance/*.img' \
   --exclude='data' --exclude='__pycache__' --exclude='*.pyc' --exclude='.git' \
+  --exclude='.env' --exclude='.env.*' --exclude='.claude' --exclude='.codex' \
+  --exclude='auth.json' --exclude='*credentials*' --exclude='*.pem' --exclude='*.key' \
+  --exclude='*.db' --exclude='*.sqlite*' --exclude='venv' --exclude='.venv' \
+  --exclude='.pytest_cache' --exclude='*.qcow2' --exclude='*.img' \
   .
+# safety net: refuse to bake an image that still contains secret-shaped files
+if tar -tzf "$SRC_TAR" | grep -E '(^|/)(\.env($|\.[^e])|auth\.json|\.credentials\.json|\.claude/|\.codex/)' >/dev/null; then
+  echo "ERROR: source archive contains credential-like files; aborting build." >&2
+  rm -f "$SRC_TAR"; exit 1
+fi
 
 # ---- 4. bake the image ----
 echo "==> customizing image (packages, repo, service) — this takes a few minutes"

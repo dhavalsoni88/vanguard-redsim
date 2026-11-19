@@ -361,3 +361,67 @@ class TestCoverage(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class TestGuardrails(unittest.TestCase):
+    def _sc(self, **kw):
+        d = dict(id="x", name="x", technique="T1110", generator="ssh_bruteforce",
+                 target="192.168.20.9", params={"a": 1})
+        d.update(kw)
+        return Scenario(**d)
+
+    def _guard(self, **kw):
+        from harness.guardrails import Guardrails
+        s = get_settings()
+        for k, v in kw.items():
+            setattr(s, k, v)
+        return Guardrails(s)
+
+    def test_breaker_opens_after_stale_repeats(self):
+        g = self._guard(loop_threshold=2, guardrails_enabled=True)
+        sc = self._sc()
+        for _ in range(2):
+            self.assertTrue(g.check_scenario("r1", sc)[0])
+            g.record("r1", sc, [])
+        ok, why = g.check_scenario("r1", sc)
+        self.assertFalse(ok); self.assertIn("circuit breaker", why)
+        self.assertEqual(len(g.parked("r1")), 1)
+        self.assertTrue(g.check_scenario("r2", sc)[0])  # other run unaffected
+
+    def test_progress_resets_breaker(self):
+        g = self._guard(loop_threshold=2, guardrails_enabled=True)
+        sc = self._sc()
+        g.record("r", sc, []); g.record("r", sc, ["Brute-Force"])
+        self.assertTrue(g.check_scenario("r", sc)[0])
+
+    def test_different_params_not_a_loop(self):
+        g = self._guard(loop_threshold=1, guardrails_enabled=True)
+        g.record("r", self._sc(params={"a": 1}), [])
+        self.assertTrue(g.check_scenario("r", self._sc(params={"a": 2}))[0])
+
+    def test_llm_call_budget_and_truncation(self):
+        g = self._guard(max_llm_calls=1, max_prompt_chars=50, max_tokens_per_run=0,
+                        guardrails_enabled=True)
+        ok, _, p = g.check_llm("r", "z" * 500)
+        self.assertTrue(ok); self.assertLess(len(p), 120)
+        g.charge_llm("r", p, "resp")
+        ok, why, _ = g.check_llm("r", "hi")
+        self.assertFalse(ok); self.assertIn("budget", why)
+
+    def test_disabled_is_noop(self):
+        g = self._guard(guardrails_enabled=False, loop_threshold=1, max_llm_calls=1)
+        sc = self._sc()
+        g.record("r", sc, []); g.record("r", sc, [])
+        self.assertTrue(g.check_scenario("r", sc)[0])
+        self.assertTrue(g.check_llm("r", "x")[0])
+
+    def test_orchestrator_skips_looping_scenario(self):
+        s = get_settings()
+        s.guardrails_enabled = True; s.loop_threshold = 1; s.dry_run = True
+        orch = Orchestrator(s)
+        orch._dwell = lambda sec: None
+        sc = self._sc(generator="ssh_bruteforce")
+        orch.run_scenario(sc, run_id="loop1", dwell_override=0)
+        res = orch.run_scenario(sc, run_id="loop1", dwell_override=0)
+        self.assertEqual(res.fire.status, FireStatus.SKIPPED)
+        self.assertIn("circuit breaker", res.fire.reason)

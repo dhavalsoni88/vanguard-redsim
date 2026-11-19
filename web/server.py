@@ -192,6 +192,11 @@ async def api_settings_get() -> dict:
         "openai_api_key": "********" if getattr(s, "openai_api_key", None) else "",
         "explain_default": s.explain_default,
         "llm_timeout": s.llm_timeout,
+        "guardrails_enabled": s.guardrails_enabled,
+        "loop_threshold": s.loop_threshold,
+        "max_llm_calls": s.max_llm_calls,
+        "max_tokens_per_run": s.max_tokens_per_run,
+        "run_ttl_seconds": s.run_ttl_seconds,
         "backends": _backend_probe(),
         # NDR detection source (vendor-neutral)
         "ndr_vendor": getattr(s, "ndr_vendor", "NDR"),
@@ -223,6 +228,11 @@ class SettingsReq(BaseModel):
     openai_api_key: Optional[str] = None
     explain_default: Optional[bool] = None
     llm_timeout: Optional[int] = None
+    guardrails_enabled: Optional[bool] = None
+    loop_threshold: Optional[int] = None
+    max_llm_calls: Optional[int] = None
+    max_tokens_per_run: Optional[int] = None
+    run_ttl_seconds: Optional[int] = None
     # NDR detection source
     ndr_vendor: Optional[str] = None
     ndr_base_url: Optional[str] = None
@@ -251,6 +261,11 @@ _SETTINGS_ENV = {
     "openai_api_key": "OPENAI_API_KEY",
     "explain_default": "REDSIM_EXPLAIN_DEFAULT",
     "llm_timeout": "REDSIM_LLM_TIMEOUT",
+    "guardrails_enabled": "REDSIM_GUARDRAILS",
+    "loop_threshold": "REDSIM_LOOP_THRESHOLD",
+    "max_llm_calls": "REDSIM_MAX_LLM_CALLS",
+    "max_tokens_per_run": "REDSIM_MAX_TOKENS_PER_RUN",
+    "run_ttl_seconds": "REDSIM_RUN_TTL",
     "ndr_vendor": "REDSIM_NDR_VENDOR",
     "ndr_base_url": "NDR_BASE_URL",
     "ndr_api_version": "NDR_API_VERSION",
@@ -275,6 +290,12 @@ async def api_settings_post(req: SettingsReq) -> dict:
             data["llm_timeout"] = max(5, int(data["llm_timeout"]))
         except (TypeError, ValueError):
             return {"error": "llm_timeout must be an integer (seconds)"}
+    for gk in ("loop_threshold", "max_llm_calls", "max_tokens_per_run", "run_ttl_seconds"):
+        if gk in data:
+            try:
+                data[gk] = max(0, int(data[gk]))
+            except (TypeError, ValueError):
+                return {"error": f"{gk} must be a whole number (0 = unlimited/off)"}
 
     updates = {}
     for field, val in data.items():

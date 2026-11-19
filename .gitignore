@@ -1,0 +1,32 @@
+# secrets / local config (never commit)
+.env
+.env.*
+!.env.example
+!appliance/env.appliance
+*.pem
+*.key
+*credentials*
+auth.json
+.claude/
+.codex/
+
+# runtime data
+data/
+*.db
+*.sqlite*
+*.log
+
+# python / env
+__pycache__/
+*.pyc
+.pytest_cache/
+venv/
+.venv/
+
+# build outputs
+appliance/*.qcow2
+appliance/*.img
+*.qcow2
+*.img
+*.tar.gz
+docs/MANUAL.pdf.tmp

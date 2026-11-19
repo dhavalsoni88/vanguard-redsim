@@ -22,6 +22,7 @@ from .collectors import NDRCollector
 from .generators import build_registry
 from .inventory import LabInventory
 from .llm_backend import build_backend
+from .guardrails import Guardrails, GuardedBackend
 from .models import FireStatus, RunScoreCard, Scenario, ScenarioResult
 from .scoring import score_scenario
 from .store import RunStore
@@ -41,6 +42,7 @@ class Orchestrator:
         self.generators = build_registry(settings, self.inventory)
         self.collector = NDRCollector(settings)
         self.backend = build_backend(settings)
+        self.guard = Guardrails(settings)
         self.store = store
         self.event_sink = event_sink
 
@@ -62,6 +64,18 @@ class Orchestrator:
 
         # FRAME
         self._emit(run_id, scenario.id, "FRAME", f"scenario '{scenario.name}' [{scenario.technique}]")
+        allowed, why = self.guard.check_scenario(run_id, scenario)
+        if not allowed:
+            from .models import FireResult
+            self._emit(run_id, scenario.id, "GUARDRAIL", why)
+            fire = FireResult(
+                status=FireStatus.SKIPPED, generator=scenario.generator,
+                target=scenario.target, started_at=time.time(), ended_at=time.time(),
+                reason=why,
+            )
+            result = score_scenario(scenario, fire, [], self.collector.configured())
+            self._log_result(run_id, result)
+            return result
         gen = self.generators.get(scenario.generator)
         if gen is None:
             from .models import FireResult
@@ -120,7 +134,9 @@ class Orchestrator:
             self._emit(run_id, scenario.id, "ANALYZE",
                        f"reasoning via {self.backend.name} "
                        f"(model tier: {self.s.model_for_complexity(scenario.complexity)})")
-        result.analysis = build_analysis(scenario, result, self.backend, explain=use_llm)
+        result.analysis = build_analysis(scenario, result,
+                                        GuardedBackend(self.backend, self.guard, run_id),
+                                        explain=use_llm)
         if explain and self.backend.name == "none":
             result.analysis["narrative_detail"] = (
                 "LLM backend is 'none'; set REDSIM_LLM_BACKEND=claude_code to enable the Claude narrative")
@@ -128,6 +144,8 @@ class Orchestrator:
             self._emit(run_id, scenario.id, "ANALYZE",
                        f"narrative unavailable: {result.analysis['narrative_detail']}; "
                        f"deterministic analysis retained")
+
+        self.guard.record(run_id, scenario, list(result.observed_types or []))
 
         # LOG
         self._emit(run_id, scenario.id, "LOG",
