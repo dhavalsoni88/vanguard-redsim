@@ -6,6 +6,7 @@ import time
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 import unittest
+from unittest import mock
 
 from config import get_settings
 from harness.inventory import LabInventory
@@ -204,7 +205,11 @@ class TestBackendAuth(unittest.TestCase):
         s = get_settings()
         s.claude_auth = "api_key"
         s.anthropic_api_key = None
-        ok, info = ClaudeCodeBackend(s).available()
+        # don't depend on whether the claude CLI is installed: the missing-CLI
+        # check runs first, so pin which() to a found path to reach the key check
+        from harness import llm_backend
+        with mock.patch.object(llm_backend.shutil, "which", return_value="/usr/bin/claude"):
+            ok, info = ClaudeCodeBackend(s).available()
         self.assertFalse(ok)
         self.assertIn("API-key", info)
         s.anthropic_api_key = "sk-ant-x"

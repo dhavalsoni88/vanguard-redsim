@@ -97,9 +97,18 @@ fi
 gzip -f "$SRC_PLAIN"
 # safety net: refuse to bake an image that still contains secret-shaped files.
 # Only the exact template name .env.example is allowed among .env variants.
-if tar -tzf "$SRC_TAR" | grep -E '(^|/)(\.env(\..*)?|auth\.json|\.credentials\.json|.*\.db(-.*)?|vanguard-redsim\.gns3a)$|(^|/)\.(claude|codex)(/|$)' \
-     | grep -vE '(^|/)\.env\.example$' | grep -q .; then
-  echo "ERROR: source archive contains credential-like files; aborting build." >&2
+# Read the FULL listing into a variable first (so a tar failure is caught and a
+# truncated/SIGPIPE'd pipeline can't make the check pass), then scan it.
+if ! REDSIM_TAR_LISTING="$(tar -tzf "$SRC_TAR")"; then
+  echo "ERROR: cannot read source archive '$SRC_TAR'; aborting build." >&2
+  rm -f "$SRC_TAR"; exit 1
+fi
+REDSIM_FORBIDDEN="$(printf '%s\n' "$REDSIM_TAR_LISTING" \
+  | grep -E '(^|/)(\.env(\..*)?|auth\.json|\.credentials\.json|.*\.db(-.*)?|vanguard-redsim\.gns3a)$|(^|/)\.(claude|codex)(/|$)' \
+  | grep -vE '(^|/)\.env\.example$' || true)"
+if [ -n "$REDSIM_FORBIDDEN" ]; then
+  echo "ERROR: source archive contains credential-like files; aborting build:" >&2
+  printf '%s\n' "$REDSIM_FORBIDDEN" | head -20 >&2
   rm -f "$SRC_TAR"; exit 1
 fi
 
