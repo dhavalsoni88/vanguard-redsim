@@ -327,6 +327,8 @@ Two safety nets, editable under **Settings → Guardrails** (or `.env`):
 - **Per-run AI budget** (`REDSIM_MAX_LLM_CALLS` 20, `REDSIM_MAX_TOKENS_PER_RUN` 80000 estimated,
   `REDSIM_MAX_PROMPT_CHARS` 12000): when a cap is hit the narrative is skipped and the built-in
   analysis is kept, so the run still completes at zero AI cost. Subscription CLIs don't report
-  usage, so tokens are estimated (~4 chars/token).
+  usage, so tokens are estimated (~4 chars/token). The budget is checked before each call and
+  charged after it, so a single response can overshoot the remaining budget — it is a soft cap,
+  not a strict ceiling (the call-count and prompt-size caps are exact).
 - `REDSIM_RUN_TTL` (default 0 = off) stops firing new scenarios after N seconds.
 - `REDSIM_GUARDRAILS=0` disables everything; a limit of 0 means unlimited.

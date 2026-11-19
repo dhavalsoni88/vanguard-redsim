@@ -78,16 +78,27 @@ qemu-img resize "$IMG" "$DISK_SIZE" >/dev/null
 # ---- 3. package the repo (exclude build + runtime junk) ----
 echo "==> packaging repo"
 SRC_TAR="$(mktemp -t redsim-src-XXXX).tar.gz"
-tar -czf "$SRC_TAR" -C "$REPO" \
-  --exclude='appliance/*.qcow2' --exclude='appliance/*.img' \
+SRC_PLAIN="${SRC_TAR%.gz}"
+# Plain tar first; .env.example is appended explicitly afterwards because the
+# '.env.*' exclusion (which blocks local .env variants) would also drop it.
+tar -cf "$SRC_PLAIN" -C "$REPO" \
+  --exclude='appliance/*.qcow2*' --exclude='appliance/*.img*' \
+  --exclude='appliance/vanguard-redsim.gns3a' \
   --exclude='data' --exclude='__pycache__' --exclude='*.pyc' --exclude='.git' \
   --exclude='.env' --exclude='.env.*' --exclude='.claude' --exclude='.codex' \
   --exclude='auth.json' --exclude='*credentials*' --exclude='*.pem' --exclude='*.key' \
-  --exclude='*.db' --exclude='*.sqlite*' --exclude='venv' --exclude='.venv' \
-  --exclude='.pytest_cache' --exclude='*.qcow2' --exclude='*.img' \
+  --exclude='*.db' --exclude='*.db-*' --exclude='*.sqlite*' \
+  --exclude='*.log' --exclude='*.qcow2*' --exclude='*.img*' \
+  --exclude='venv' --exclude='.venv' --exclude='.pytest_cache' \
   .
-# safety net: refuse to bake an image that still contains secret-shaped files
-if tar -tzf "$SRC_TAR" | grep -E '(^|/)(\.env($|\.[^e])|auth\.json|\.credentials\.json|\.claude/|\.codex/)' >/dev/null; then
+if [ -f "$REPO/.env.example" ]; then
+  tar -rf "$SRC_PLAIN" -C "$REPO" .env.example
+fi
+gzip -f "$SRC_PLAIN"
+# safety net: refuse to bake an image that still contains secret-shaped files.
+# Only the exact template name .env.example is allowed among .env variants.
+if tar -tzf "$SRC_TAR" | grep -E '(^|/)(\.env(\..*)?|auth\.json|\.credentials\.json|.*\.db(-.*)?|vanguard-redsim\.gns3a)$|(^|/)\.(claude|codex)(/|$)' \
+     | grep -vE '(^|/)\.env\.example$' | grep -q .; then
   echo "ERROR: source archive contains credential-like files; aborting build." >&2
   rm -f "$SRC_TAR"; exit 1
 fi

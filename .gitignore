@@ -13,6 +13,7 @@ auth.json
 # runtime data
 data/
 *.db
+*.db-*
 *.sqlite*
 *.log
 
@@ -26,7 +27,11 @@ venv/
 # build outputs
 appliance/*.qcow2
 appliance/*.img
-*.qcow2
-*.img
+*.qcow2*
+*.img*
 *.tar.gz
+*.gz
+
+# generated appliance template (embeds the root password) — keep the docker one
+appliance/vanguard-redsim.gns3a
 docs/MANUAL.pdf.tmp

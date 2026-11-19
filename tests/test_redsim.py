@@ -359,10 +359,6 @@ class TestCoverage(unittest.TestCase):
                 self.assertIn(gen, gens, f"coverage map references unknown generator {gen}")
 
 
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
-
-
 class TestGuardrails(unittest.TestCase):
     def _sc(self, **kw):
         d = dict(id="x", name="x", technique="T1110", generator="ssh_bruteforce",
@@ -425,3 +421,7 @@ class TestGuardrails(unittest.TestCase):
         res = orch.run_scenario(sc, run_id="loop1", dwell_override=0)
         self.assertEqual(res.fire.status, FireStatus.SKIPPED)
         self.assertIn("circuit breaker", res.fire.reason)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
