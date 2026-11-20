@@ -86,10 +86,20 @@ fi
 # separately below. Only genuine pip projects go through pipx here.
 if [ "$NO_PIP" -eq 0 ] && command -v pipx >/dev/null 2>&1; then
   export PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/usr/local/bin
+  # NetExec is not reliably on PyPI under the name 'netexec' — install from its
+  # GitHub repo (its own documented method). Others are genuine PyPI projects.
   for pkg in impacket netexec bloodhound; do
-    log "pipx install $pkg"
-    pipx install "$pkg" 2>/dev/null || pipx upgrade "$pkg" 2>/dev/null || echo "WARN: pipx $pkg failed (may need manual install)."
+    case "$pkg" in
+      netexec) src="git+https://github.com/Pennyw0rth/NetExec.git" ;;
+      *)       src="$pkg" ;;
+    esac
+    log "pipx install $pkg ($src)"
+    pipx install "$src" 2>/dev/null || pipx upgrade "$pkg" 2>/dev/null || echo "WARN: pipx $pkg failed (may need manual install)."
   done
+  # ensure the 'nxc' command name exists even if only 'netexec' was produced
+  if ! command -v nxc >/dev/null 2>&1 && command -v netexec >/dev/null 2>&1; then
+    ln -sf "$(command -v netexec)" "${PIPX_BIN_DIR:-/usr/local/bin}/nxc" 2>/dev/null || true
+  fi
 elif [ "$NO_PIP" -eq 0 ]; then
   echo "WARN: pipx not available — install impacket/netexec manually."
 fi
