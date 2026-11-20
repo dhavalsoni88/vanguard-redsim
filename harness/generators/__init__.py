@@ -11,6 +11,7 @@ from .pcap_reorigin import PcapReoriginGenerator
 from .atomic import AtomicGenerator
 from .nmap_scan import NmapGenerator
 from .external_tool import ExternalToolGenerator
+from .ndr_canary import NDRCanaryGenerator
 
 
 def build_registry(settings, inventory) -> Dict[str, Generator]:
@@ -22,4 +23,5 @@ def build_registry(settings, inventory) -> Dict[str, Generator]:
         "atomic": AtomicGenerator(settings, inventory),
         "nmap": NmapGenerator(settings, inventory),
         "external_tool": ExternalToolGenerator(settings, inventory),
+        "ndr_canary": NDRCanaryGenerator(settings, inventory),
     }

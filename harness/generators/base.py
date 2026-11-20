@@ -15,6 +15,9 @@ class Generator(ABC):
     key: str = "base"
     #: human description
     label: str = "base generator"
+    #: True when "not available" is an expected unconfigured-optional state,
+    #: not a broken/missing-tool error (changes how the UI badges it).
+    optional: bool = False
 
     def __init__(self, settings, inventory) -> None:
         self.settings = settings

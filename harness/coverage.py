@@ -25,7 +25,7 @@ ENTRIES: List[Tuple[str, str, str, str, str, str]] = [
     # ---------------- Command & Control ----------------
     ("Hidden Tunnel", "C2", "T1572", "flightsim", "flightsim c2 module", "covered"),
     ("Hidden DNS Tunnel", "C2", "T1071.004", "flightsim", "flightsim tunnel-dns", "covered"),
-    ("Cryptocurrency Mining", "C2", "T1496", "flightsim", "flightsim miner", "covered"),
+    ("Cryptocurrency Mining", "C2", "T1496", "ndr_canary", "canary: mining user-agent (instant, no tooling)", "covered"),
     ("Brute-Force", "C2", "T1110", "ssh_bruteforce", "hydra", "covered"),
     ("Outbound Port Sweep", "C2", "T1018", "nmap", "nmap port sweep", "covered"),
     ("Suspect Domain Activity", "C2", "T1568", "flightsim", "flightsim dga", "covered"),

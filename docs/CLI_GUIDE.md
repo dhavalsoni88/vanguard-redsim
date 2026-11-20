@@ -332,3 +332,34 @@ Two safety nets, editable under **Settings → Guardrails** (or `.env`):
   not a strict ceiling (the call-count and prompt-size caps are exact).
 - `REDSIM_RUN_TTL` (default 0 = off) stops firing new scenarios after N seconds.
 - `REDSIM_GUARDRAILS=0` disables everything; a limit of 0 means unlimited.
+
+## Instant detection canaries (`ndr_canary`)
+
+Some NDR detections key on a protocol artifact rather than a real payload, so they
+can be lit up in seconds with a benign signal and no attack tooling. The
+`ndr_canary` generator ships these documented safe triggers (source: published
+NDR-vendor "triggering detections for testing" analyst guidance):
+
+| signature | detection | how |
+|---|---|---|
+| `crypto_mining` | Cryptocurrency Mining | HTTP requests carrying mining-tool user agents (`cpuminger`, `cgminer`) |
+
+The request is sent to an **in-scope lab host** (allowlist-enforced, egress stays
+sealed) — the sensor keys on the user-agent crossing it, so the host need not even
+answer. Fire it from the Coverage tab (`▶ Fire` on *Cryptocurrency Mining*) or:
+
+```
+python3 cli.py run --scenario trigger-crypto-mining
+```
+
+Ready whenever `curl` is present, so it needs none of the heavier generators.
+
+## Generator availability: "optional" vs "unavailable"
+
+In **Stats → Agent status**, a generator shows one of three states:
+
+- **READY** — its tool is present and usable.
+- **optional** — it is an optional integration that is simply not configured yet
+  (e.g. `atomic`, which needs `REDSIM_ATOMIC_RUNNER` pointing at a Windows/AD
+  runner). This is expected, not an error; hover the badge for the reason.
+- **unavailable** — a required tool is missing. Hover for what to install.

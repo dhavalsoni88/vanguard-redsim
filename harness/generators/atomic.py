@@ -29,6 +29,7 @@ from .base import Generator
 class AtomicGenerator(Generator):
     key = "atomic"
     label = "Atomic Red Team"
+    optional = True
 
     def tool_available(self):
         if self.settings.atomic_runner:

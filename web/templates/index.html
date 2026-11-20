@@ -25,7 +25,8 @@
   .b-HIT,.b-FIRED { background:#0e2e1e; color:#39d98a; border:1px solid #1f5a3f; }
   .b-MISS,.b-ERROR { background:#2e1414; color:#ff6b6b; border:1px solid #5a1f1f; }
   .b-PARTIAL { background:#2e2410; color:#f4c152; border:1px solid #5a471f; }
-  .b-NOT_FIRED,.b-SKIPPED { background:#1a1f28; color:#8b97a8; border:1px solid #2a3342; }
+  .b-NOT_FIRED,.b-SIMULATED{background:#2a2410;color:#eab308;border:1px solid #854d0e}
+    .b-SKIPPED { background:#1a1f28; color:#8b97a8; border:1px solid #2a3342; }
   .b-UNSCORED,.b-SIMULATED { background:#101d2e; color:#6ea8ff; border:1px solid #234267; }
   .st-covered { color:#39d98a; } .st-tool { color:#f4c152; } .st-pcap { color:#6ea8ff; } .st-behavioral { color:#6b7688; }
   button { transition:all .15s; }
@@ -424,11 +425,17 @@ async function loadStats(){
   el("kpi-agents").textContent = `${d.ready_count}/${d.agent_count}`;
   el("kpi-runs").textContent = d.runs.total;
   el("kpi-cov").textContent = d.runs.total ? d.runs.avg_coverage+"%" : "—";
-  el("agent-grid").innerHTML = Object.entries(d.agents).map(([k,a])=>`
-    <div class="flex items-center justify-between card bg-[#0b1220] px-3 py-2">
+  el("agent-grid").innerHTML = Object.entries(d.agents).map(([k,a])=>{
+    let txt, cls;
+    if(a.ready){ txt="READY"; cls="b-FIRED"; }
+    else if(a.optional){ txt="optional"; cls="b-SIMULATED"; }
+    else { txt="unavailable"; cls="b-SKIPPED"; }
+    const tip=(a.info||"").replace(/"/g,"&quot;");
+    return `
+    <div class="flex items-center justify-between card bg-[#0b1220] px-3 py-2" title="${tip}">
       <div><span class="text-sm text-slate-200">${k}</span> <span class="text-[11px] text-slate-500">${a.label}</span></div>
-      <span class="badge ${a.ready?'b-FIRED':'b-SKIPPED'}">${a.ready?'READY':'unavailable'}</span>
-    </div>`).join("");
+      <span class="badge ${cls}">${txt}</span>
+    </div>`;}).join("");
   const v=d.ndr, l=d.llm;
   el("integrations").innerHTML =
     `<div class="flex justify-between"><span class="text-slate-400">NDR detection source</span><span class="badge ${v.configured?'b-FIRED':'b-SKIPPED'}">${v.mock?'MOCK':(v.configured?'configured':'off')}</span></div>`+

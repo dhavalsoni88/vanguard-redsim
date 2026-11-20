@@ -114,7 +114,7 @@ async def api_doctor() -> dict:
     gen_status = {}
     for key, g in gens.items():
         ok, info = g.tool_available()
-        gen_status[key] = {"ready": ok, "info": info}
+        gen_status[key] = {"ready": ok, "info": info, "optional": getattr(g, "optional", False)}
     from harness.llm_backend import build_backend
     backend = build_backend(s)
     bok, binfo = backend.available()
@@ -582,7 +582,7 @@ async def api_stats() -> dict:
     agents = {}
     for key, g in gens.items():
         ok, info = g.tool_available()
-        agents[key] = {"ready": ok, "info": info, "label": getattr(g, "label", key)}
+        agents[key] = {"ready": ok, "info": info, "label": getattr(g, "label", key), "optional": getattr(g, "optional", False)}
     from harness.llm_backend import build_backend
     backend = build_backend(s)
     bok, binfo = backend.available()

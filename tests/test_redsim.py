@@ -428,5 +428,64 @@ class TestGuardrails(unittest.TestCase):
         self.assertIn("circuit breaker", res.fire.reason)
 
 
+class TestNDRCanary(unittest.TestCase):
+    def _canary(self):
+        from harness.generators.ndr_canary import NDRCanaryGenerator
+        s = get_settings()
+        inv = LabInventory(s.scopes_list, s.egress_mode, getattr(s, "allow_public_targets", False))
+        return NDRCanaryGenerator(s, inv)
+
+    def test_unknown_signature_rejected(self):
+        g = self._canary()
+        sc = Scenario(id="c", name="c", technique="T1496", generator="ndr_canary",
+                      target="192.168.20.9", params={"signature": "nope"})
+        ok, why = g.precheck(sc)
+        self.assertFalse(ok); self.assertIn("unknown signature", why)
+
+    def test_out_of_scope_target_blocked(self):
+        g = self._canary()
+        sc = Scenario(id="c", name="c", technique="T1496", generator="ndr_canary",
+                      target="8.8.8.8", params={"signature": "crypto_mining"})
+        ok, _ = g.precheck(sc)
+        self.assertFalse(ok)
+
+    def test_commands_carry_mining_user_agents(self):
+        g = self._canary()
+        sc = Scenario(id="c", name="c", technique="T1496", generator="ndr_canary",
+                      target="192.168.20.9", params={"signature": "crypto_mining"})
+        cmds = g._commands(sc, "192.168.20.9")
+        uas = [c[c.index("-A") + 1] for c in cmds]
+        self.assertIn("cpuminger", uas)
+        self.assertIn("cgminer", uas)
+        for c in cmds:
+            self.assertTrue(c[-1].startswith("http://192.168.20.9"))
+
+    def test_dry_run_is_simulated(self):
+        from harness.generators.ndr_canary import NDRCanaryGenerator
+        s = get_settings(); s.dry_run = True
+        inv = LabInventory(s.scopes_list, s.egress_mode, getattr(s, "allow_public_targets", False))
+        sc = Scenario(id="c", name="c", technique="T1496", generator="ndr_canary",
+                      target="192.168.20.9", params={"signature": "crypto_mining"})
+        res = NDRCanaryGenerator(s, inv).fire(sc)
+        self.assertEqual(res.status, FireStatus.SIMULATED)
+        s.dry_run = False
+
+    def test_registered_and_loads(self):
+        from harness.generators import build_registry
+        s = get_settings()
+        inv = LabInventory(s.scopes_list, s.egress_mode, getattr(s, "allow_public_targets", False))
+        self.assertIn("ndr_canary", build_registry(s, inv))
+
+
+class TestOptionalFlag(unittest.TestCase):
+    def test_atomic_is_optional(self):
+        from harness.generators.atomic import AtomicGenerator
+        self.assertTrue(getattr(AtomicGenerator, "optional", False))
+
+    def test_core_generator_not_optional(self):
+        from harness.generators.ssh_bruteforce import SSHBruteforceGenerator
+        self.assertFalse(getattr(SSHBruteforceGenerator, "optional", False))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -1,0 +1,12 @@
+id: trigger-crypto-mining
+name: Cryptocurrency mining canary (HTTP user-agent)
+technique: T1496
+generator: ndr_canary
+target: 192.168.20.9
+params:
+  signature: crypto_mining
+  repeat: 3
+expected_detections: ["Cryptocurrency Mining"]
+dwell_seconds: 30
+complexity: simple
+tags: [canary, instant]
