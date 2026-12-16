@@ -5,12 +5,11 @@ generator: flightsim
 target: 192.168.20.9
 description: >
   Emits crypto-mining pool / stratum-style traffic via flightsim to exercise the
-  NDR cryptomining detection. In a sealed lab, point flightsim at an internal sink
-  (the target host below) via params.extra.
+  NDR cryptomining detection. Needs real internet egress (flightsim calls AlphaSOC);
+  in a SEALED lab it will skip — use the trigger-crypto-mining canary instead.
 params:
   module: miner
   fast: true
-  extra: ["--sink", "192.168.20.9"]
   max_seconds: 180
 expected_detections:
   - Cryptocurrency Mining
