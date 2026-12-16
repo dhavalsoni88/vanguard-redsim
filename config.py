@@ -37,6 +37,7 @@ if _PYDANTIC:
         # --- Lab safety: generators may only fire at these CIDRs ---
         lab_scopes: str = Field(default=_DEFAULT_LAB_SCOPES, alias="REDSIM_LAB_SCOPES")
         allow_public_targets: bool = Field(default=False, alias="REDSIM_ALLOW_PUBLIC_TARGETS")
+        canary_egress_hosts: str = Field(default="", alias="REDSIM_CANARY_EGRESS_HOSTS")
 
         # --- Egress model for traffic generators ---
         # "sealed"  => generators must target internal sinks/hosts only
@@ -120,6 +121,10 @@ if _PYDANTIC:
         def scopes_list(self) -> List[str]:
             return [s.strip() for s in self.lab_scopes.split(",") if s.strip()]
 
+        @property
+        def canary_egress_list(self) -> List[str]:
+            return [h.strip() for h in self.canary_egress_hosts.split(",") if h.strip()]
+
         def model_for_complexity(self, complexity: Optional[str]) -> str:
             return {
                 "simple": self.model_simple,
@@ -163,6 +168,7 @@ else:  # pragma: no cover - minimal env-only fallback
             self.data_dir = os.environ.get("REDSIM_DATA_DIR", "/var/lib/vanguard-redsim")
             self.lab_scopes = os.environ.get("REDSIM_LAB_SCOPES", _DEFAULT_LAB_SCOPES)
             self.allow_public_targets = os.environ.get("REDSIM_ALLOW_PUBLIC_TARGETS", "0") in {"1", "true", "True"}
+            self.canary_egress_hosts = os.environ.get("REDSIM_CANARY_EGRESS_HOSTS", "")
             self.egress_mode = os.environ.get("REDSIM_EGRESS_MODE", "sealed").lower()
             # NDR_* preferred, VECTRA_* kept as backward-compatible fallback
             def _ndr(primary, legacy, default=None):
@@ -210,6 +216,10 @@ else:  # pragma: no cover - minimal env-only fallback
         @property
         def scopes_list(self):
             return [s.strip() for s in self.lab_scopes.split(",") if s.strip()]
+
+        @property
+        def canary_egress_list(self):
+            return [h.strip() for h in self.canary_egress_hosts.split(",") if h.strip()]
 
         def model_for_complexity(self, complexity):
             return {

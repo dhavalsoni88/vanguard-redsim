@@ -52,7 +52,7 @@ class LabInventory:
             return False
         return any(addr in net for net in self.networks)
 
-    def check_scope(self, target: str) -> TargetCheck:
+    def check_scope(self, target: str, allow_hosts: Optional[List[str]] = None) -> TargetCheck:
         """Validate a target that may be a single IP/host OR a CIDR range.
 
         For a CIDR, the whole network must be a subnet of a declared lab scope.
@@ -67,11 +67,19 @@ class LabInventory:
             return TargetCheck(False, str(net),
                                f"range {net} is outside declared lab scopes "
                                f"{[str(n) for n in self.networks]}")
-        return self.check(target)
+        return self.check(target, allow_hosts)
 
-    def check(self, target: str) -> TargetCheck:
+    def check(self, target: str, allow_hosts: Optional[List[str]] = None) -> TargetCheck:
         if not target:
             return TargetCheck(False, None, "empty target")
+        # Narrow egress exception: a generator may explicitly allow specific
+        # external hosts (e.g. the crypto-mining canary) even in sealed mode,
+        # without opening egress for anything else.
+        if allow_hosts and target in allow_hosts:
+            ip = self._resolve(target)
+            if ip is None:
+                return TargetCheck(False, None, f"could not resolve '{target}'")
+            return TargetCheck(True, ip, "canary egress host (explicitly allowed)")
         ip = self._resolve(target)
         if ip is None:
             # Unresolvable hostnames are allowed only for generators that need a

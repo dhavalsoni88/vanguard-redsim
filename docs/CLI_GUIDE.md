@@ -346,10 +346,19 @@ NDR-vendor "triggering detections for testing" analyst guidance):
 
 Cryptocurrency Mining is an **outbound-to-internet** detection: the sensor must
 see the mining user-agent on egress, so the request has to reach a **real external
-host** and complete. This needs **controlled egress** — `egress_mode` not `sealed`
-and `REDSIM_ALLOW_PUBLIC_TARGETS=1`. In a sealed lab the scenario **skips** with
-that reason instead of firing into a dead internal host. The shipped scenario
-targets `he.net` (benign, stable — same idea as the vendor KB's `google.com`).
+host** and complete. The shipped scenario targets `he.net` (benign, stable — same
+idea as the vendor KB's `google.com`).
+
+By default a sealed lab **skips** it ("public target refused"). To enable it
+*without* opening the whole lab, add just that host to the canary's narrow egress
+allowlist — everything else stays sealed:
+
+```
+REDSIM_CANARY_EGRESS_HOSTS=he.net    # in Settings or .env, then restart
+```
+
+(The broad knobs `egress_mode != sealed` + `REDSIM_ALLOW_PUBLIC_TARGETS=1` also
+work, but they unseal egress for every scenario — prefer the allowlist.)
 Fire it from the Coverage tab (`▶ Fire` on *Cryptocurrency Mining*) or:
 
 ```
