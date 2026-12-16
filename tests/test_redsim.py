@@ -504,6 +504,17 @@ class TestCanaryEgress(unittest.TestCase):
     def test_allow_hosts_does_not_open_other_hosts(self):
         c = self._inv().check_scope("example.com", allow_hosts=["he.net"])
         self.assertFalse(c.ok)
+class TestFlightsimSealed(unittest.TestCase):
+    def test_skips_in_sealed_mode_with_egress_reason(self):
+        from harness.generators.flightsim import FlightsimGenerator
+        from harness.inventory import LabInventory
+        s = get_settings(); s.egress_mode = "sealed"
+        inv = LabInventory(s.scopes_list, "sealed", False)
+        sc = Scenario(id="f", name="f", technique="T1496", generator="flightsim",
+                      target="192.168.20.9", params={"module": "miner"})
+        ok, why = FlightsimGenerator(s, inv).precheck(sc)
+        self.assertFalse(ok)
+        self.assertIn("egress", why)
 
 
 if __name__ == "__main__":

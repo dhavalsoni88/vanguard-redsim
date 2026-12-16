@@ -9,11 +9,11 @@ without compromising any host. We drive the installed `flightsim` binary.
 params:
   module: flightsim module, e.g. c2 | dga | tunnel-dns | miner | scan-ports | sink
   fast: pass --fast (default True)
-  extra: list[str] of extra CLI args (e.g. target sink in sealed labs)
+  extra: list[str] of extra CLI args passed through to flightsim
 
-In "sealed" egress mode flightsim MUST be pointed at an internal sink via
-params.extra (e.g. ["--sink", "192.168.20.9"]); otherwise the run is skipped,
-because flightsim's default behaviour reaches internet infrastructure.
+flightsim calls home to AlphaSOC (api.open.wisdom.alphasoc.net) and reaches real
+internet destinations; it has no offline/internal-sink mode, so it CANNOT run in
+sealed egress mode. Sealed-lab Cryptocurrency Mining is covered by ndr_canary.
 """
 from __future__ import annotations
 
@@ -35,17 +35,14 @@ class FlightsimGenerator(Generator):
         return False, f"flightsim not found (looked for '{self.settings.flightsim_path}')"
 
     def precheck(self, scenario: Scenario) -> Tuple[bool, str]:
-        # flightsim modules often take a category/count, not a single IP target,
-        # so we don't require an allowlisted target IP. Instead we enforce egress.
-        extra = scenario.params.get("extra", []) or []
-        extra_str = " ".join(extra)
-        has_internal_sink = any(
-            tok in extra_str for tok in ("--sink", "-sink")
-        )
-        if self.settings.egress_mode == "sealed" and not has_internal_sink:
-            return False, ("sealed egress requires an internal sink: set "
-                           "params.extra: ['--sink', '<lab-ip>']")
-        # If a target IP is given and it's a sink, validate it's in scope.
+        # flightsim always reaches AlphaSOC + internet destinations; no offline
+        # mode exists, so a sealed lab cannot run it (fails calling api.open.
+        # wisdom.alphasoc.net). Skip clearly instead of erroring opaquely.
+        if self.settings.egress_mode == "sealed":
+            return False, ("flightsim needs internet egress to AlphaSOC "
+                           "(api.open.wisdom.alphasoc.net) and cannot run in sealed "
+                           "egress mode — use the ndr_canary scenario for "
+                           "Cryptocurrency Mining instead")
         if scenario.target:
             chk = self.inventory.check(scenario.target)
             if not chk.ok:
@@ -90,5 +87,5 @@ class FlightsimGenerator(Generator):
             command=cmd_str,
             detail=f"flightsim rc={rc}",
             stdout_tail=out[-1500:],
-            reason="" if rc == 0 else f"flightsim rc={rc}",
+            reason="" if rc == 0 else f"flightsim rc={rc}: {(out.strip().splitlines() or [''])[-1][:200]}",
         )
