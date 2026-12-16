@@ -491,18 +491,18 @@ class TestCanaryEgress(unittest.TestCase):
         return LabInventory(["192.168.20.0/24"], egress_mode="sealed", allow_public=False)
 
     def test_sealed_refuses_public_by_default(self):
-        c = self._inv().check_scope("he.net")
+        c = self._inv().check_scope("google.com")
         self.assertFalse(c.ok)
 
     def test_allow_hosts_permits_named_host_in_sealed_mode(self):
         inv = self._inv()
         inv._resolve = lambda t: "216.218.236.2"  # don't depend on real DNS
-        c = inv.check_scope("he.net", allow_hosts=["he.net"])
+        c = inv.check_scope("google.com", allow_hosts=["google.com"])
         self.assertTrue(c.ok)
         self.assertIn("canary egress", c.reason)
 
     def test_allow_hosts_does_not_open_other_hosts(self):
-        c = self._inv().check_scope("example.com", allow_hosts=["he.net"])
+        c = self._inv().check_scope("example.com", allow_hosts=["google.com"])
         self.assertFalse(c.ok)
 class TestFlightsimSealed(unittest.TestCase):
     def test_skips_in_sealed_mode_with_egress_reason(self):
