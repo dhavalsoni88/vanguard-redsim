@@ -515,6 +515,28 @@ class TestFlightsimSealed(unittest.TestCase):
         ok, why = FlightsimGenerator(s, inv).precheck(sc)
         self.assertFalse(ok)
         self.assertIn("egress", why)
+class TestFlightsimEgressOptIn(unittest.TestCase):
+    def _gen(self, allow):
+        from harness.generators.flightsim import FlightsimGenerator
+        from harness.inventory import LabInventory
+        s = get_settings(); s.egress_mode = "sealed"; s.allow_flightsim_egress = allow
+        inv = LabInventory(s.scopes_list, "sealed", False)
+        return FlightsimGenerator(s, inv), s
+
+    def test_optin_lets_flightsim_run_in_sealed_mode(self):
+        g, s = self._gen(True)
+        sc = Scenario(id="f", name="f", technique="T1496", generator="flightsim",
+                      target="192.168.20.9", params={"module": "miner"})
+        ok, _ = g.precheck(sc)
+        self.assertTrue(ok)
+        s.allow_flightsim_egress = False
+
+    def test_without_optin_still_skips(self):
+        g, _ = self._gen(False)
+        sc = Scenario(id="f", name="f", technique="T1496", generator="flightsim",
+                      target="192.168.20.9", params={"module": "miner"})
+        ok, why = g.precheck(sc)
+        self.assertFalse(ok); self.assertIn("FLIGHTSIM_EGRESS", why)
 
 
 if __name__ == "__main__":
