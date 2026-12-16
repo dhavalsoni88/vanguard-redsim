@@ -1,12 +1,17 @@
+# Cryptocurrency Mining is an OUTBOUND-to-internet detection: the sensor must see
+# the mining user-agent on egress, so this needs a real external target AND
+# controlled egress (egress_mode != sealed and REDSIM_ALLOW_PUBLIC_TARGETS=1).
+# In a sealed lab it will correctly SKIP instead of firing. he.net is a stable,
+# benign external host (same idea as the vendor KB's google.com example).
 id: trigger-crypto-mining
 name: Cryptocurrency mining canary (HTTP user-agent)
 technique: T1496
 generator: ndr_canary
-target: 192.168.20.9
+target: he.net
 params:
   signature: crypto_mining
   repeat: 3
 expected_detections: ["Cryptocurrency Mining"]
 dwell_seconds: 30
 complexity: simple
-tags: [canary, instant]
+tags: [canary, instant, needs-egress]

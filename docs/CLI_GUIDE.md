@@ -344,9 +344,13 @@ NDR-vendor "triggering detections for testing" analyst guidance):
 |---|---|---|
 | `crypto_mining` | Cryptocurrency Mining | HTTP requests carrying mining-tool user agents (`cpuminger`, `cgminer`) |
 
-The request is sent to an **in-scope lab host** (allowlist-enforced, egress stays
-sealed) — the sensor keys on the user-agent crossing it, so the host need not even
-answer. Fire it from the Coverage tab (`▶ Fire` on *Cryptocurrency Mining*) or:
+Cryptocurrency Mining is an **outbound-to-internet** detection: the sensor must
+see the mining user-agent on egress, so the request has to reach a **real external
+host** and complete. This needs **controlled egress** — `egress_mode` not `sealed`
+and `REDSIM_ALLOW_PUBLIC_TARGETS=1`. In a sealed lab the scenario **skips** with
+that reason instead of firing into a dead internal host. The shipped scenario
+targets `he.net` (benign, stable — same idea as the vendor KB's `google.com`).
+Fire it from the Coverage tab (`▶ Fire` on *Cryptocurrency Mining*) or:
 
 ```
 python3 cli.py run --scenario trigger-crypto-mining

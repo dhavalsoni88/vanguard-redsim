@@ -10,9 +10,11 @@ demonstrate a named detection in seconds instead of installing Impacket/flightsi
 
 Everything here is a canary, not an attack: it emits a normal request whose only
 notable property is a recognizable string. No mining, scanning, payload, or
-exfiltration is performed. Targets are still allowlist-enforced, so the request
-stays inside the lab and egress remains sealed — the sensor sees the artifact on
-lab-internal traffic, which is all the detection needs.
+exfiltration is performed. BUT this detection models a host reaching OUTBOUND to
+the internet, so the request must actually reach a real external destination for
+the sensor to see the mining user-agent on egress. That means it needs controlled
+egress (egress_mode != sealed AND REDSIM_ALLOW_PUBLIC_TARGETS=1); in a sealed lab
+precheck refuses it with that reason rather than firing into a dead internal host.
 
 params:
   signature : catalog key (required), e.g. "crypto_mining"
@@ -105,7 +107,7 @@ class NDRCanaryGenerator(Generator):
             ended_at=time.time(),
             command=preview,
             detail=(f"Sent {sent} canary request(s) carrying {det['note']}; "
-                    f"expect '{det['detection']}'. (The host need not answer — "
-                    f"the sensor keys on the request.)"),
+                    f"expect '{det['detection']}'. (Needs the request to reach the "
+                    f"external host so the sensor sees the user-agent on egress.)"),
             reason=f"canary:{scenario.params['signature']}",
         )
