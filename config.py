@@ -38,6 +38,7 @@ if _PYDANTIC:
         lab_scopes: str = Field(default=_DEFAULT_LAB_SCOPES, alias="REDSIM_LAB_SCOPES")
         allow_public_targets: bool = Field(default=False, alias="REDSIM_ALLOW_PUBLIC_TARGETS")
         canary_egress_hosts: str = Field(default="", alias="REDSIM_CANARY_EGRESS_HOSTS")
+        allow_flightsim_egress: bool = Field(default=False, alias="REDSIM_FLIGHTSIM_EGRESS")
 
         # --- Egress model for traffic generators ---
         # "sealed"  => generators must target internal sinks/hosts only
@@ -169,6 +170,7 @@ else:  # pragma: no cover - minimal env-only fallback
             self.lab_scopes = os.environ.get("REDSIM_LAB_SCOPES", _DEFAULT_LAB_SCOPES)
             self.allow_public_targets = os.environ.get("REDSIM_ALLOW_PUBLIC_TARGETS", "0") in {"1", "true", "True"}
             self.canary_egress_hosts = os.environ.get("REDSIM_CANARY_EGRESS_HOSTS", "")
+            self.allow_flightsim_egress = os.environ.get("REDSIM_FLIGHTSIM_EGRESS", "0") in {"1", "true", "True"}
             self.egress_mode = os.environ.get("REDSIM_EGRESS_MODE", "sealed").lower()
             # NDR_* preferred, VECTRA_* kept as backward-compatible fallback
             def _ndr(primary, legacy, default=None):
