@@ -63,7 +63,8 @@ class NDRCanaryGenerator(Generator):
             return False, f"unknown signature '{sig}'; known: {', '.join(sorted(_CANARIES))}"
         if not scenario.target:
             return False, "scenario.target (an in-scope lab host) is required"
-        chk = self.inventory.check_scope(scenario.target)
+        chk = self.inventory.check_scope(
+            scenario.target, allow_hosts=getattr(self.settings, 'canary_egress_list', []))
         if not chk.ok:
             return False, chk.reason
         return True, chk.resolved_ip or scenario.target
