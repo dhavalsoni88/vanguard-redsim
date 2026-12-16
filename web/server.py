@@ -432,6 +432,7 @@ class RunReq(BaseModel):
     explain: Optional[bool] = None
     target: Optional[str] = None       # override destination for this run
     source_ip: Optional[str] = None    # override source (where the generator supports it)
+    allow_egress: Optional[bool] = None  # override sealed mode for this run
 
 
 class CustomRunReq(BaseModel):
@@ -440,6 +441,7 @@ class CustomRunReq(BaseModel):
     technique: str = ""
     target: str = ""
     source_ip: Optional[str] = None
+    allow_egress: Optional[bool] = None
     params: Dict[str, Any] = {}
     expected_detections: List[str] = []
     complexity: str = "moderate"
@@ -448,7 +450,8 @@ class CustomRunReq(BaseModel):
 
 
 def _apply_overrides(sc: Scenario, target: Optional[str],
-                     source_ip: Optional[str]) -> Scenario:
+                     source_ip: Optional[str],
+                     allow_egress: Optional[bool] = None) -> Scenario:
     """Return a copy of the scenario with destination/source overrides applied.
 
     source_ip is wired where the generator can honor it: pcap_reorigin (new_src),
@@ -465,7 +468,8 @@ def _apply_overrides(sc: Scenario, target: Optional[str],
             flags = list(params.get("flags", []))
             flags += ["-S", source_ip]
             params["flags"] = flags
-    return replace(sc, target=new_target, params=params)
+    ae = sc.allow_egress if allow_egress is None else bool(allow_egress)
+    return replace(sc, target=new_target, params=params, allow_egress=ae)
 
 
 @app.post("/api/run")
@@ -477,7 +481,7 @@ async def api_run(req: RunReq) -> dict:
         ids = [i for i in req.scenario_ids if i in scens]
     if not ids:
         return {"error": "no valid scenarios"}
-    chosen = [_apply_overrides(scens[i], req.target, req.source_ip) for i in ids]
+    chosen = [_apply_overrides(scens[i], req.target, req.source_ip, req.allow_egress) for i in ids]
     run_id = uuid.uuid4().hex[:12]
     asyncio.create_task(asyncio.to_thread(_launch, run_id, chosen, req.dwell, req.explain))
     return {"run_id": run_id, "scenario_ids": ids}
@@ -493,7 +497,7 @@ async def api_run_custom(req: CustomRunReq) -> dict:
         "target": req.target, "params": req.params,
         "expected_detections": req.expected_detections, "complexity": req.complexity,
     })
-    sc = _apply_overrides(sc, None, req.source_ip)
+    sc = _apply_overrides(sc, None, req.source_ip, req.allow_egress)
     run_id = uuid.uuid4().hex[:12]
     asyncio.create_task(asyncio.to_thread(_launch, run_id, [sc], req.dwell, req.explain))
     return {"run_id": run_id, "scenario_ids": [sc.id]}

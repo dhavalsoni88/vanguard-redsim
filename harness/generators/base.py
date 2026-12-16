@@ -30,7 +30,7 @@ class Generator(ABC):
 
     def precheck(self, scenario: Scenario) -> Tuple[bool, str]:
         """Allowlist + egress enforcement. Target-less generators override."""
-        chk = self.inventory.check(scenario.target)
+        chk = self.inventory.check(scenario.target, allow_egress=scenario.allow_egress)
         if not chk.ok:
             return False, chk.reason
         return True, chk.resolved_ip or scenario.target

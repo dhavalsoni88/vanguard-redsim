@@ -52,7 +52,8 @@ class LabInventory:
             return False
         return any(addr in net for net in self.networks)
 
-    def check_scope(self, target: str, allow_hosts: Optional[List[str]] = None) -> TargetCheck:
+    def check_scope(self, target: str, allow_hosts: Optional[List[str]] = None,
+                    allow_egress: bool = False) -> TargetCheck:
         """Validate a target that may be a single IP/host OR a CIDR range.
 
         For a CIDR, the whole network must be a subnet of a declared lab scope.
@@ -67,9 +68,10 @@ class LabInventory:
             return TargetCheck(False, str(net),
                                f"range {net} is outside declared lab scopes "
                                f"{[str(n) for n in self.networks]}")
-        return self.check(target, allow_hosts)
+        return self.check(target, allow_hosts, allow_egress)
 
-    def check(self, target: str, allow_hosts: Optional[List[str]] = None) -> TargetCheck:
+    def check(self, target: str, allow_hosts: Optional[List[str]] = None,
+              allow_egress: bool = False) -> TargetCheck:
         if not target:
             return TargetCheck(False, None, "empty target")
         # Narrow egress exception: a generator may explicitly allow specific
@@ -97,13 +99,15 @@ class LabInventory:
             return TargetCheck(True, ip, "in lab scope")
 
         if not is_private:
+            # Per-scenario allow_egress overrides sealed mode for this one run.
+            if allow_egress or (self.egress_mode != "sealed" and self.allow_public):
+                return TargetCheck(True, ip, "public target permitted (controlled egress)")
             if self.egress_mode == "sealed":
                 return TargetCheck(False, ip,
-                                   "public target refused: egress mode is 'sealed'")
-            if not self.allow_public:
-                return TargetCheck(False, ip,
-                                   "public target refused: set REDSIM_ALLOW_PUBLIC_TARGETS=1")
-            return TargetCheck(True, ip, "public target permitted (controlled egress)")
+                                   "public target refused: egress mode is 'sealed' "
+                                   "(enable this scenario's allow_egress to override)")
+            return TargetCheck(False, ip,
+                               "public target refused: set REDSIM_ALLOW_PUBLIC_TARGETS=1")
 
         return TargetCheck(False, ip,
                            f"{ip} is private but outside declared lab scopes {[str(n) for n in self.networks]}")

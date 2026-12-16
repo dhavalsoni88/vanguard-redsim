@@ -38,16 +38,18 @@ class FlightsimGenerator(Generator):
         # flightsim always reaches AlphaSOC + internet destinations; no offline
         # mode exists, so a sealed lab cannot run it (fails calling api.open.
         # wisdom.alphasoc.net). Skip clearly instead of erroring opaquely.
-        if self.settings.egress_mode == "sealed" and not getattr(
-                self.settings, "allow_flightsim_egress", False):
+        # Either the per-scenario flag OR the blanket REDSIM_FLIGHTSIM_EGRESS
+        # setting lets flightsim out while sealed.
+        if self.settings.egress_mode == "sealed" and not (
+                scenario.allow_egress
+                or getattr(self.settings, "allow_flightsim_egress", False)):
             return False, ("flightsim needs internet egress to AlphaSOC "
                            "(api.open.wisdom.alphasoc.net) and cannot run in sealed "
-                           "egress mode — set REDSIM_FLIGHTSIM_EGRESS=1 to permit it "
-                           "(it also reaches the destinations AlphaSOC returns, and "
-                           "your lab firewall must allow that egress), or use the "
-                           "ndr_canary scenario for Cryptocurrency Mining instead")
+                           "egress mode — enable this scenario's allow_egress (or set "
+                           "REDSIM_FLIGHTSIM_EGRESS=1), and the lab firewall must also "
+                           "allow the egress; or use the ndr_canary scenario instead")
         if scenario.target:
-            chk = self.inventory.check(scenario.target)
+            chk = self.inventory.check(scenario.target, allow_egress=scenario.allow_egress)
             if not chk.ok:
                 return False, chk.reason
         return True, scenario.target or "n/a"

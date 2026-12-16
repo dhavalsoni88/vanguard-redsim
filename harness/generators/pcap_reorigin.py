@@ -98,7 +98,7 @@ class PcapReoriginGenerator(Generator):
         # every lab-side address/range must be in scope
         for item in new_ips:
             target = item.split("/", 1)[0]  # validate the network/host address
-            chk = self.inventory.check(target)
+            chk = self.inventory.check(target, allow_egress=scenario.allow_egress)
             if not chk.ok:
                 return False, f"lab target {item}: {chk.reason}"
         return True, f"{len(new_ips)} lab address(es) validated"

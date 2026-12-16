@@ -49,7 +49,7 @@ class NmapGenerator(Generator):
     def precheck(self, scenario: Scenario) -> Tuple[bool, str]:
         if not scenario.target:
             return False, "target required (host, CIDR, or range)"
-        chk = self.inventory.check_scope(scenario.target)
+        chk = self.inventory.check_scope(scenario.target, allow_egress=scenario.allow_egress)
         if not chk.ok:
             return False, chk.reason
         return True, chk.resolved_ip or scenario.target

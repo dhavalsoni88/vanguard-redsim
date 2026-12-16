@@ -41,7 +41,7 @@ class AtomicGenerator(Generator):
             return False, "params.atomic (ATT&CK test id) is required"
         # the target is the lab host the atomic runs on
         if scenario.target:
-            chk = self.inventory.check(scenario.target)
+            chk = self.inventory.check(scenario.target, allow_egress=scenario.allow_egress)
             if not chk.ok:
                 return False, chk.reason
             return True, chk.resolved_ip or scenario.target

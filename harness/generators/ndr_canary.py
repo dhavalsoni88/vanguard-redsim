@@ -64,7 +64,8 @@ class NDRCanaryGenerator(Generator):
         if not scenario.target:
             return False, "scenario.target (an in-scope lab host) is required"
         chk = self.inventory.check_scope(
-            scenario.target, allow_hosts=getattr(self.settings, 'canary_egress_list', []))
+            scenario.target, allow_hosts=getattr(self.settings, 'canary_egress_list', []),
+            allow_egress=scenario.allow_egress)
         if not chk.ok:
             return False, chk.reason
         return True, chk.resolved_ip or scenario.target
