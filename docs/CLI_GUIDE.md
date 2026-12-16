@@ -376,3 +376,16 @@ In **Stats → Agent status**, a generator shows one of three states:
   (e.g. `atomic`, which needs `REDSIM_ATOMIC_RUNNER` pointing at a Windows/AD
   runner). This is expected, not an error; hover the badge for the reason.
 - **unavailable** — a required tool is missing. Hover for what to install.
+
+## Per-scenario controlled egress (override sealed mode)
+
+Sealed mode refuses any internet-bound scenario (flightsim, a public canary, an
+external_tool hitting a public host). To run **one** scenario against the internet
+in a controlled way, without unsealing the whole lab, enable its `allow_egress`:
+
+- **GUI:** Simulate tab → tick **"Allow controlled egress for the next fire"**, then fire.
+- **Per-scenario (static):** add `allow_egress: true` to the scenario YAML.
+
+Either way, only that run bypasses sealed mode; every other scenario stays sealed.
+This is **app policy only** — the lab firewall must also permit the egress, and the
+traffic must cross the sensor, or no detection fires.

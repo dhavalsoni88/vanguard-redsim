@@ -515,6 +515,7 @@ class TestFlightsimSealed(unittest.TestCase):
         ok, why = FlightsimGenerator(s, inv).precheck(sc)
         self.assertFalse(ok)
         self.assertIn("egress", why)
+
 class TestFlightsimEgressOptIn(unittest.TestCase):
     def _gen(self, allow):
         from harness.generators.flightsim import FlightsimGenerator
@@ -537,6 +538,41 @@ class TestFlightsimEgressOptIn(unittest.TestCase):
                       target="192.168.20.9", params={"module": "miner"})
         ok, why = g.precheck(sc)
         self.assertFalse(ok); self.assertIn("FLIGHTSIM_EGRESS", why)
+
+
+class TestPerScenarioEgress(unittest.TestCase):
+    def _inv(self):
+        from harness.inventory import LabInventory
+        return LabInventory(["192.168.20.0/24"], egress_mode="sealed", allow_public=False)
+
+    def test_sealed_refuses_public_without_flag(self):
+        self.assertFalse(self._inv().check("8.8.8.8").ok)
+
+    def test_allow_egress_permits_public_in_sealed_mode(self):
+        c = self._inv().check("8.8.8.8", allow_egress=True)
+        self.assertTrue(c.ok)
+        self.assertIn("controlled egress", c.reason)
+
+    def test_scenario_field_parsed(self):
+        sc = Scenario.from_dict({"id": "x", "generator": "flightsim",
+                                 "target": "1.1.1.1", "allow_egress": True})
+        self.assertTrue(sc.allow_egress)
+
+    def test_flightsim_runs_in_sealed_when_scenario_allows(self):
+        from harness.generators.flightsim import FlightsimGenerator
+        s = get_settings(); s.egress_mode = "sealed"
+        inv = self._inv()
+        sc = Scenario(id="f", name="f", technique="T1496", generator="flightsim",
+                      target="192.168.20.9", params={"module": "miner"}, allow_egress=True)
+        ok, _ = FlightsimGenerator(s, inv).precheck(sc)
+        self.assertTrue(ok)
+
+    def test_run_override_sets_allow_egress(self):
+        from web.server import _apply_overrides
+        sc = Scenario(id="f", name="f", technique="T1496", generator="flightsim",
+                      target="1.1.1.1", allow_egress=False)
+        self.assertTrue(_apply_overrides(sc, None, None, True).allow_egress)
+        self.assertFalse(_apply_overrides(sc, None, None, None).allow_egress)
 
 
 if __name__ == "__main__":

@@ -35,6 +35,7 @@ class Scenario:
     description: str = ""
     tags: List[str] = field(default_factory=list)
     complexity: str = "moderate"   # simple | moderate | complex -> LLM model tier
+    allow_egress: bool = False  # per-scenario: permit internet egress despite sealed mode
 
     @staticmethod
     def from_dict(d: Dict[str, Any]) -> "Scenario":
@@ -50,6 +51,7 @@ class Scenario:
             description=str(d.get("description", "")),
             tags=list(d.get("tags", [])),
             complexity=str(d.get("complexity", "moderate")),
+            allow_egress=bool(d.get("allow_egress", False)),
         )
 
 

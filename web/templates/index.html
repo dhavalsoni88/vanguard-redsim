@@ -75,9 +75,13 @@
         <div><label class="lbl">Source IP (optional) — pcap / nmap / external_tool</label>
           <input id="ov-src" class="inp" placeholder="e.g. 192.168.20.10"/></div>
       </div>
+      <label class="flex items-center gap-2 text-xs text-amber-300/90 cursor-pointer mb-3">
+        <input type="checkbox" id="ov-egress" class="accent-amber-500"/>
+        Allow controlled egress for the next fire — lets this run reach the internet
+        despite sealed mode (lab firewall must also permit it)</label>
       <div id="scenario-list" class="space-y-2"></div>
       <button id="fire-all" class="w-full mt-4 bg-sky-600 hover:bg-sky-500 text-white font-semibold rounded-lg py-2.5 text-sm">▶ Fire all scenarios</button>
-      <p class="text-[11px] text-slate-500 mt-2">Generators fire only at allowlisted lab targets. Public targets are refused in sealed egress.</p>
+      <p class="text-[11px] text-slate-500 mt-2">Generators fire only at allowlisted lab targets. Public targets are refused in sealed egress unless you tick “allow controlled egress” above.</p>
     </div>
   </div>
 
@@ -614,11 +618,11 @@ function handleFrame(fr){
 // ---- fire actions ----
 function dwellVal(){ const v=el("dwell").value; return v===""?null:parseInt(v); }
 function explainVal(){ return el("explain").checked; }
-function simOverrides(){ return {target: el("ov-dest").value.trim()||null, source_ip: el("ov-src").value.trim()||null}; }
+function simOverrides(){ return {target: el("ov-dest").value.trim()||null, source_ip: el("ov-src").value.trim()||null, allow_egress: el("ov-egress").checked||null}; }
 async function fire(body){ const r=await (await fetch("/api/run",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})).json(); if(r.run_id) startRun(r.run_id); else alert(r.error||"run failed"); }
 async function fireCustom(body){ const r=await (await fetch("/api/run_custom",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})).json(); if(r.run_id) startRun(r.run_id); else alert(r.error||"run failed"); }
-function fireOne(id){ const o=simOverrides(); fire({scenario_ids:[id], dwell:dwellVal(), explain:explainVal(), target:o.target, source_ip:o.source_ip}); }
-el("fire-all").onclick=()=>{ const o=simOverrides(); fire({all:true, dwell:dwellVal(), explain:explainVal(), target:o.target, source_ip:o.source_ip}); };
+function fireOne(id){ const o=simOverrides(); fire({scenario_ids:[id], dwell:dwellVal(), explain:explainVal(), target:o.target, source_ip:o.source_ip, allow_egress:o.allow_egress}); }
+el("fire-all").onclick=()=>{ const o=simOverrides(); fire({all:true, dwell:dwellVal(), explain:explainVal(), target:o.target, source_ip:o.source_ip, allow_egress:o.allow_egress}); };
 
 async function firePcap(){
   const f=el("pcap-file").files[0];

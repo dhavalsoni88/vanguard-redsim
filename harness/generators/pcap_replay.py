@@ -44,7 +44,7 @@ class PcapReplayGenerator(Generator):
             return False, f"pcap not found: {pcap}"
         rewrite = scenario.params.get("rewrite_dst")
         if rewrite:
-            chk = self.inventory.check(rewrite)
+            chk = self.inventory.check(rewrite, allow_egress=scenario.allow_egress)
             if not chk.ok:
                 return False, f"rewrite_dst {rewrite}: {chk.reason}"
         return True, iface
