@@ -262,6 +262,127 @@ class TestSettingsPersistence(unittest.TestCase):
             config.reload_settings()
 
 
+class TestTuner(unittest.TestCase):
+    """Recipe seeding (C) and the bounded knob-tuning loop (A)."""
+
+    def test_clean_keeps_only_safe_validated_knobs(self):
+        from harness import tuner
+        got = tuner.clean("nmap", {"profile": "evil", "ports": "1-1024",
+                                   "flags": ["--script=x"], "command": "rm -rf /"})
+        self.assertEqual(got, {"ports": "1-1024"})           # bad profile, non-knobs dropped
+        self.assertEqual(tuner.clean("nmap", {"profile": "port_sweep", "ports": "70000"}),
+                         {"profile": "port_sweep"})          # out-of-range port dropped
+        self.assertEqual(tuner.clean("ssh_bruteforce", {"tasks": 999}), {"tasks": 64})  # clamped
+        self.assertEqual(tuner.clean("external_tool", {"command": "whoami"}), {})  # nothing tunable
+
+    def test_choose_parses_and_validates_llm_json(self):
+        from harness import tuner
+        from harness.llm_backend import LLMBackend, LLMResult
+
+        class B(LLMBackend):
+            name = "mock"
+            def available(self): return True, "mock"
+            def reason(self, prompt, complexity="moderate", system=None):
+                return LLMResult(ok=True, text='Try this: {"ports": "1-1024", "command": "x"}', model="m")
+
+        sc = Scenario.from_dict({"id": "s", "generator": "nmap", "target": "192.168.20.55",
+                                 "params": {"profile": "port_scan", "ports": "80"},
+                                 "expected_detections": ["Suspicious Port Scan"]})
+        self.assertEqual(tuner.choose(sc, "nothing seen", B()), {"ports": "1-1024"})
+
+    def test_recipe_for_matches_generator_and_detection(self):
+        from harness.recipes import recipe_for
+        sc = Scenario.from_dict({"id": "s", "generator": "nmap", "target": "192.168.20.55",
+                                 "params": {"profile": "full"}, "expected_detections": ["Suspicious Port Scan"]})
+        self.assertEqual(recipe_for(sc)["params"]["profile"], "port_scan")
+        other = Scenario.from_dict({"id": "s", "generator": "flightsim",
+                                    "expected_detections": ["Suspicious Port Scan"]})
+        self.assertIsNone(recipe_for(other))  # recipe is nmap, scenario is flightsim
+
+    def _orch(self, backend_knobs=None, detect_when=lambda sc: True):
+        """An orchestrator whose fire/collect are stubbed so a lab isn't needed."""
+        from copy import copy
+        from harness.models import Detection
+        from harness.llm_backend import LLMBackend, LLMResult
+        import json as _json
+        s = copy(get_settings())
+        s.ndr_mock, s.dry_run, s.tune_max_iterations = True, True, 3
+        s.lab_scopes = "192.168.20.0/24"
+        orch = Orchestrator(s)
+        orch._dwell = lambda sec: None
+        self.fired = []
+
+        def fire(sc):
+            self.fired.append(dict(sc.params))
+            return FireResult(FireStatus.FIRED, sc.generator, sc.target, time.time(), time.time(),
+                              command=f"nmap {sc.params.get('ports')}")
+        for g in orch.generators.values():
+            g.fire = fire
+
+        def collect(src_ip, dst_ip, window_start, window_end, expected):
+            sc = self._current
+            return ([Detection("d1", expected[0], "recon", "", [dst_ip], time.time())]
+                    if detect_when(sc) else [])
+        orch.collector.collect = collect
+        orch.collector.configured = lambda: True
+
+        class B(LLMBackend):
+            name = "mock" if backend_knobs is not None else "none"
+            def available(self): return True, "mock"
+            def reason(self, prompt, complexity="moderate", system=None):
+                return LLMResult(ok=True, text=_json.dumps(backend_knobs or {}), model="m")
+        orch.backend = B()
+        # remember the scenario each attempt fires, so collect() can react to its params
+        real_attempt = orch._attempt
+        def spy(sc, *a, **k):
+            self._current = sc
+            return real_attempt(sc, *a, **k)
+        orch._attempt = spy
+        return orch
+
+    def test_recipe_seed_lands_the_first_shot_without_the_llm(self):
+        # No LLM backend; the recipe alone fixes ports 80 -> 1-1024 and it HITs.
+        orch = self._orch(backend_knobs=None,
+                          detect_when=lambda sc: sc.params.get("ports") == "1-1024")
+        sc = Scenario.from_dict({"id": "s", "name": "scan", "generator": "nmap", "target": "192.168.20.55",
+                                 "params": {"profile": "port_scan", "ports": "80"},
+                                 "expected_detections": ["Suspicious Port Scan"]})
+        res = orch.run_scenario(sc, tune=True)
+        self.assertEqual(res.outcome, ScenarioOutcome.HIT)
+        self.assertEqual(self.fired, [{"profile": "port_scan", "ports": "1-1024"}])  # one shot, seeded
+
+    def test_loop_tunes_until_detected(self):
+        # No recipe for this detection; the model must widen the ports to trip it.
+        orch = self._orch(backend_knobs={"ports": "1-1024"},
+                          detect_when=lambda sc: sc.params.get("ports") == "1-1024")
+        sc = Scenario.from_dict({"id": "s", "name": "scan", "generator": "nmap", "target": "192.168.20.55",
+                                 "params": {"profile": "port_scan", "ports": "80"},
+                                 "expected_detections": ["Novel Scan Pattern"]})
+        res = orch.run_scenario(sc, tune=True)
+        self.assertEqual(res.outcome, ScenarioOutcome.HIT)
+        self.assertEqual([f["ports"] for f in self.fired], ["80", "1-1024"])  # missed, then tuned
+
+    def test_loop_stops_when_nothing_new_is_proposed(self):
+        # Model keeps proposing the same ports; the loop must not fire forever.
+        orch = self._orch(backend_knobs={"ports": "80"}, detect_when=lambda sc: False)
+        sc = Scenario.from_dict({"id": "s", "name": "scan", "generator": "nmap", "target": "192.168.20.55",
+                                 "params": {"profile": "port_scan", "ports": "80"},
+                                 "expected_detections": ["Novel Scan Pattern"]})
+        res = orch.run_scenario(sc, tune=True)
+        self.assertEqual(res.outcome, ScenarioOutcome.MISS)
+        self.assertEqual(self.fired, [{"profile": "port_scan", "ports": "80"}])  # fired once, no change
+
+    def test_behavioral_detection_is_not_tuned(self):
+        from harness import coverage, tuner
+        behavioral = next(n for (n, _c, _a, _g, _h, st) in coverage.ENTRIES if st == "behavioral")
+        sc = Scenario.from_dict({"id": "s", "generator": "nmap", "target": "192.168.20.55",
+                                 "params": {"profile": "port_scan"}, "expected_detections": [behavioral]})
+        self.assertTrue(tuner.is_behavioral(sc))
+        orch = self._orch(backend_knobs={"ports": "1-1024"}, detect_when=lambda sc: False)
+        orch.run_scenario(sc, tune=True)
+        self.assertEqual(len(self.fired), 1)  # one shot, no tuning loop
+
+
 class TestLab(unittest.TestCase):
     """The lab's own addresses and login, set in the console and kept in .env."""
 

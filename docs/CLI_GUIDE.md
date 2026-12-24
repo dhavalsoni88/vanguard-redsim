@@ -45,7 +45,7 @@ python cli.py doctor
 ## 3. `run` — fire one scenario
 
 ```
-python cli.py run <scenario-id> [--dwell N] [--dry-run] [--explain]
+python cli.py run <scenario-id> [--dwell N] [--dry-run] [--explain] [--tune]
 ```
 
 | Option | Meaning |
@@ -53,6 +53,7 @@ python cli.py run <scenario-id> [--dwell N] [--dry-run] [--explain]
 | `--dwell N` | Seconds to wait after firing before collecting detections. `0` = no wait (demo). Omitted = the scenario's own dwell, else `REDSIM_DWELL_SECONDS`. |
 | `--dry-run` | Don't actually fire — log the exact command the generator *would* run. Safe way to preview. |
 | `--explain` | Also generate the Claude analysis narrative (uses your plan's usage; needs `REDSIM_LLM_BACKEND=claude_code`). The deterministic "how exploited / how to fix" analysis always prints regardless. |
+| `--tune` | If the sensor doesn't raise the expected detection, re-shape the traffic and fire again until it does (or the attempt cap is hit). See §4b. |
 
 **Examples**
 
@@ -68,6 +69,9 @@ python cli.py run ad-kerberoasting --explain
 
 # Fast demo of the port scan (instant dwell, mock-friendly):
 python cli.py run port-scan-host --dwell 0
+
+# Fire and, if nothing is detected, let it tune the traffic and retry:
+python cli.py run rdp-recon --tune
 ```
 
 What you get back: the fire status (FIRED / SIMULATED / SKIPPED), the exact command,
@@ -78,13 +82,13 @@ expected vs observed detections, detection latency, and the Analysis & Mitigatio
 ## 4. `suite` — fire a set and score coverage
 
 ```
-python cli.py suite [--tags t1,t2] [--dwell N] [--dry-run] [--explain]
+python cli.py suite [--tags t1,t2] [--dwell N] [--dry-run] [--explain] [--tune]
 ```
 
 | Option | Meaning |
 |---|---|
 | `--tags a,b` | Only scenarios tagged with any of these (e.g. `--tags demo`, `--tags recon`). Omitted = all scenarios. |
-| `--dwell`, `--dry-run`, `--explain` | As in `run`. |
+| `--dwell`, `--dry-run`, `--explain`, `--tune` | As in `run`. |
 
 **Examples**
 
@@ -140,6 +144,7 @@ wins over the file at the next start.
 | `REDSIM_LAB_HOSTS` | Addresses of the lab machines, as `windows_server=10.1.1.30,traffic_sink=10.1.1.9`. Names left out keep their default. |
 | `REDSIM_LAB_DOMAIN` / `REDSIM_LAB_USER` / `REDSIM_LAB_PASSWORD` | The lab login attacks use on Windows and the domain. |
 | `REDSIM_DRY_RUN` | `1` = global kill switch; every generator simulates. |
+| `REDSIM_TUNE_MAX_ITERATIONS` | Most fires per scenario when `--tune` is on (default 3). |
 | `VECTRA_BASE_URL` + `VECTRA_API_TOKEN` (or `VECTRA_CLIENT_ID`/`SECRET`) | Turns on detection scoring. Without it, runs fire & log but are `UNSCORED`. |
 | `VECTRA_MOCK` | `1` = score against canned detections (demo/dev, no appliance). |
 | `REDSIM_LLM_BACKEND` | `none`, `claude_code` (Claude narrative, Pro/Max sub), or `codex` (ChatGPT Codex narrative, Plus/Pro sub). |
@@ -168,6 +173,27 @@ whose scenario + tool are both ready as **Ready**: select it and fire.
 The scenarios start with example lab addresses and an example login: set your own once on the
 console's **Lab** page and every scenario follows. The 10 **pcap** detections need your own capture (Captures page); the 6
 **behavioral** (Privilege-Anomaly) need a learned baseline and can't be single-shot.
+
+## 4b. Tuning the traffic until it's detected
+
+`--tune` (CLI) or **Tune until the sensor detects it** (the Scenarios page) turns a
+single shot into a short feedback loop:
+
+1. **Recipe seed.** Before firing, RedSim looks up a known-good parameter set for the
+   expected detection (e.g. a port scan wants one host, many ports, fast timing) and
+   applies it. This alone fixes most "fired but wrong parameters" misses, and needs no
+   AI backend.
+2. **Adjust and retry.** If the sensor still raises nothing, and an AI backend is set
+   (System page), the model is asked for the next parameter set — chosen **only** from a
+   small allowlist of safe knobs per generator (nmap profile and ports, flightsim module,
+   SSH task count). RedSim validates the choice, re-fires, and repeats up to
+   `REDSIM_TUNE_MAX_ITERATIONS` (default 3) times or until detected.
+
+The model never writes a command or a target — it only picks from the allowed knobs, so
+tuning can reshape traffic but can't author an attack or reach a new host. `external_tool`
+scenarios have no safe knob, so they fire once without tuning, and behavioral detections
+(which need a learned baseline) are never tuned. Tuning needs a connected sensor for its
+yes/no signal, and each retry costs another dwell, so a tuned run takes longer.
 
 ## 8. Writing your own scenario
 

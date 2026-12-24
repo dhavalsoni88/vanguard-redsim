@@ -76,7 +76,7 @@ def cmd_run(args):
         sys.exit(2)
     orch, _ = _orchestrator(settings)
     print(f"\n== running {sc.name} ({sc.technique}) ==")
-    res = orch.run_scenario(sc, dwell_override=args.dwell, explain=args.explain)
+    res = orch.run_scenario(sc, dwell_override=args.dwell, explain=args.explain, tune=args.tune)
     _print_result(res)
 
 
@@ -93,7 +93,7 @@ def cmd_suite(args):
         return
     orch, _ = _orchestrator(settings)
     print(f"\n== running suite of {len(scens)} scenario(s) ==")
-    card = orch.run_suite(scens, dwell_override=args.dwell, explain=args.explain)
+    card = orch.run_suite(scens, dwell_override=args.dwell, explain=args.explain, tune=args.tune)
     print("\n" + "=" * 72)
     print(f"RUN {card.run_id}   coverage={card.coverage_pct}%   "
           f"hits={card.hits}  misses={card.misses}  total={card.total}")
@@ -247,6 +247,7 @@ def main(argv: List[str] = None):
     r.add_argument("--dwell", type=int, default=None)
     r.add_argument("--dry-run", action="store_true")
     r.add_argument("--explain", action="store_true", help="generate Claude analysis narrative (uses your plan's usage)")
+    r.add_argument("--tune", action="store_true", help="re-shape the traffic until the sensor detects it (uses recipes, then your LLM backend)")
     r.set_defaults(func=cmd_run)
 
     s = sub.add_parser("suite")
@@ -254,6 +255,7 @@ def main(argv: List[str] = None):
     s.add_argument("--dwell", type=int, default=None)
     s.add_argument("--dry-run", action="store_true")
     s.add_argument("--explain", action="store_true", help="generate Claude analysis narrative (uses your plan's usage)")
+    s.add_argument("--tune", action="store_true", help="re-shape each attack's traffic until the sensor detects it")
     s.set_defaults(func=cmd_suite)
 
     sub.add_parser("runs").set_defaults(func=cmd_runs)

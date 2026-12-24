@@ -506,6 +506,7 @@ pages.scenarios = async () => {
         <label class="field">Listen after each attack<select name="dwell"><option value="">As each scenario says</option><option value="30">30 s</option><option value="300">5 min</option><option value="2">2 s, for a mock sensor only</option></select></label>
         <label class="check"><input type="checkbox" name="egress"><span>Open internet egress for this run<br><span class="note">The lab firewall must allow it too</span></span></label>
         <label class="check"><input type="checkbox" name="explain" ${ai ? "" : "disabled"} ${ai && doctor.explain_default ? "checked" : ""}><span>Write an AI explanation<br><span class="note">${ai ? "Uses your Claude or ChatGPT plan" : 'Off. Choose a backend in <a href="#/system">System</a>'}</span></span></label>
+        <label class="check"><input type="checkbox" name="tune"><span>Tune until the sensor detects it<br><span class="note">Re-shapes the traffic and fires again if nothing is seen${ai ? "" : ". Uses known-good recipes only until you choose an AI backend"}. Needs a sensor and takes longer</span></span></label>
         <details><summary style="cursor:pointer">Use other addresses</summary><div class="stack" style="margin-top:12px"><label class="field">Send every attack to<input name="target" placeholder="192.168.20.55"></label><label class="field">Send from<input name="source_ip" placeholder="192.168.20.10"><span>Works for captures, nmap and installed tools</span></label></div></details>
         <p class="note" id="warn" role="status"></p><button class="btn pri" id="fire"></button></form></div>`;
     const q = $("#q", v), show = $("#show", v), form = $("#go", v);
@@ -543,7 +544,7 @@ pages.scenarios = async () => {
     q.oninput = show.onchange = list; form.oninput = side;
     form.onsubmit = async e => { e.preventDefault(); $("#fire", v).disabled = true;
       try { await fire([...chosen], {dwell: form.dwell.value ? +form.dwell.value : null, explain: ai ? form.explain.checked : null, allow_egress: form.egress.checked || null,
-        target: form.target.value.trim() || null, source_ip: form.source_ip.value.trim() || null}); } catch (err) { toast(err.message); side(); } };
+        target: form.target.value.trim() || null, source_ip: form.source_ip.value.trim() || null, tune: form.tune.checked || null}); } catch (err) { toast(err.message); side(); } };
     list(); side();
   };
 };
@@ -690,13 +691,20 @@ pages.sensor = async () => {
 pages.system = async () => {
   const [d] = await Promise.all([api("/api/settings"), loadStatus()]);
   return v => {
-    const pane = (be, name, p, key, hint, file, cmd) => `<div class="stack" data-be="${be}" hidden><hr><div class="head"><h3>${name}</h3><span class="note" data-state="${be}"></span></div>
-      <div class="fields"><label class="field">Sign in with<select name="${p}_auth"><option value="subscription">Your subscription</option><option value="api_key">An API key</option></select></label>
-        <span data-auth="subscription">${field("Command", `${p}_cli`)}</span><span data-auth="api_key">${field("API key", key, 'type="password" autocomplete="off"')}</span></div>
-      <div class="fields">${["simple", "moderate", "complex"].map(t => field(`Model for ${t} attacks`, `${p === "codex" ? "codex_" : ""}model_${t}`, `placeholder="${hint}"`)).join("")}</div>
-      <details data-auth="subscription"><summary style="cursor:pointer">Import a sign-in from another computer</summary><div class="stack" style="margin-top:12px"><p class="note">Run <span class="mono">${cmd} login</span> on a computer with a browser, then paste the contents of <span class="mono">${file}</span>.</p>
-        <label class="field">Session file contents<textarea rows="3" data-session="${be}"></textarea></label><button type="button" class="btn sm" data-import="${be}">Import sign-in</button></div></details>
-      <button type="button" class="btn sm" data-logout="${be}">Sign out of ${name}</button></div>`;
+    // One line per provider: status + Connect/Sign out. Everything else (sign-in
+    // method, key, import, CLI command, models) is tucked behind Connect/Advanced.
+    const pane = (be, name, p, key, file, cmd) => `<div class="stack" data-be="${be}"><hr>
+      <div class="head"><div class="row" style="gap:12px"><h3 style="margin:0">${name}</h3><span class="note" data-state="${be}"></span></div>
+        <div class="row"><button type="button" class="btn sm" data-connect="${be}" aria-expanded="false">Connect</button><button type="button" class="btn sm" data-logout="${be}">Sign out</button></div></div>
+      <div class="stack" data-panel="${be}" hidden>
+        <div class="fields"><label class="field">Sign in with<select name="${p}_auth"><option value="subscription">Your subscription</option><option value="api_key">An API key</option></select></label>
+          <span data-auth="api_key">${field("API key", key, 'type="password" autocomplete="off"')}</span></div>
+        <div class="stack" data-auth="subscription"><p class="note">Run <span class="mono">${cmd} login</span> on the appliance, or on a computer with a browser and paste the contents of <span class="mono">${file}</span> here.</p>
+          <label class="field">Session file contents<textarea rows="3" data-session="${be}"></textarea></label><button type="button" class="btn sm" data-import="${be}">Import sign-in</button></div>
+        <details><summary style="cursor:pointer">Advanced</summary><div class="stack" style="margin-top:12px">
+          <span data-auth="subscription">${field("Command", `${p}_cli`)}</span>
+          <div class="fields">${["simple", "moderate", "complex"].map(t => field(`Model for ${t} attacks`, `${p === "codex" ? "codex_" : ""}model_${t}`, `placeholder="${be === "codex" ? "Codex default" : ""}"`)).join("")}</div></div></details>
+      </div></div>`;
     const gens = Object.entries(doctor.generators);
     v.innerHTML = `<div class="head"><div><h1>System</h1><p class="sub">What is installed, the AI write-up and the console password</p></div></div>
       <section class="card"><div class="top"><h2>Generators</h2><span class="note dim">${gens.filter(([, g]) => g.ready).length} of ${gens.length} ready</span></div><div class="scroll"><table style="min-width:520px"><thead><tr><th scope="col">Generator</th><th scope="col">Detail</th><th scope="col" class="num">State</th></tr></thead><tbody>${gens.map(([k, g]) =>
@@ -704,7 +712,7 @@ pages.system = async () => {
       <form class="card stack"><div><h2>AI write-up</h2><p class="note" style="margin-top:4px">Adds a written explanation to each result. The built-in analysis is always there without it.</p></div>
         <div class="fields"><label class="field">Written by<select name="llm_backend"><option value="none">Nobody, built-in analysis only</option><option value="claude_code">Claude Code</option><option value="codex">ChatGPT Codex</option></select></label>${field("Give up after, seconds", "llm_timeout", 'type="number" min="5"')}</div>
         ${check("Write one for every run", "explain_default")}
-        ${pane("claude_code", "Claude", "claude", "anthropic_api_key", "", "~/.claude/.credentials.json", "claude")}${pane("codex", "Codex", "codex", "openai_api_key", "Codex default", "~/.codex/auth.json", "codex")}<hr>
+        ${pane("claude_code", "Claude", "claude", "anthropic_api_key", "~/.claude/.credentials.json", "claude")}${pane("codex", "Codex", "codex", "openai_api_key", "~/.codex/auth.json", "codex")}<hr>
         <div><h2>Guardrails</h2><p class="note" style="margin-top:4px">Stops an attack that keeps repeating without a new detection, and caps AI use per run. 0 means no limit.</p></div>${check("Use guardrails", "guardrails_enabled")}
         <div class="fields">${field("Repeats before stopping", "loop_threshold", 'type="number" min="0"')}${field("AI calls per run", "max_llm_calls", 'type="number" min="0"')}${field("AI tokens per run", "max_tokens_per_run", 'type="number" min="0"')}${field("Longest run, seconds", "run_ttl_seconds", 'type="number" min="0"')}</div>
         <button class="btn pri" data-save>Save</button></form>
@@ -713,10 +721,15 @@ pages.system = async () => {
     const f = $("form", v); fill(f, d);
     $("#pw", v).onsubmit = async ev => { ev.preventDefault(); const p = ev.target; try { await post("/api/password", read(p)); p.reset(); toast("Password changed"); } catch (e) { toast(e.message); } };
     const auth = {claude_code: f.claude_auth, codex: f.codex_auth};
-    function toggle() { $$("[data-be]", f).forEach(p => { p.hidden = p.dataset.be !== f.llm_backend.value; $$("[data-auth]", p).forEach(e => e.hidden = e.dataset.auth !== auth[p.dataset.be].value); }); }
+    // Both providers stay on screen; only each one's sign-in-method fields swap.
+    function toggle() { $$("[data-be]", f).forEach(p => $$("[data-auth]", p).forEach(e => e.hidden = e.dataset.auth !== auth[p.dataset.be].value)); }
     function states(b) { for (const [k, r] of Object.entries(b)) { const e = $(`[data-state="${k}"]`, f); e.title = r.info || "";
-      e.textContent = r.auth === "api_key" ? (r.has_key ? "API key saved" : "No API key yet") : !r.ready ? "Not installed" : r.session === false ? "Installed, not signed in" : r.session ? "Signed in" : "Installed"; } }
-    f.llm_backend.onchange = auth.claude_code.onchange = auth.codex.onchange = toggle; toggle(); states(d.backends);
+      e.textContent = r.auth === "api_key" ? (r.has_key ? "API key saved" : "No API key yet") : !r.ready ? "Not installed" : r.session === false ? "Installed, not signed in" : r.session ? "Signed in" : "Installed";
+      const connected = r.auth === "api_key" ? r.has_key : !!r.session, cb = $(`[data-connect="${k}"]`, f);
+      cb.dataset.label = connected ? "Manage" : "Connect"; if (cb.getAttribute("aria-expanded") !== "true") cb.textContent = cb.dataset.label; } }
+    $$("[data-connect]", f).forEach(b => b.onclick = () => { const panel = $(`[data-panel="${b.dataset.connect}"]`, f), open = panel.hidden;
+      panel.hidden = !open; b.setAttribute("aria-expanded", String(open)); b.textContent = open ? "Close" : (b.dataset.label || "Connect"); });
+    auth.claude_code.onchange = auth.codex.onchange = toggle; toggle(); states(d.backends);
     saver(f, r => { states(r.backends); return r.active_backend_ready ? "Saved" : `Saved, but the AI backend is not ready: ${r.active_backend_info}`; });
     $$("[data-import]", f).forEach(b => guard(b, async () => { const t = $(`[data-session="${b.dataset.import}"]`, f);
       const r = await post("/api/backend/import_session", {backend: b.dataset.import, credentials: t.value}); t.value = ""; states(r.backends); toast("Sign-in imported"); }));
