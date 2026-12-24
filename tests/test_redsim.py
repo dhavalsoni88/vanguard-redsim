@@ -904,6 +904,12 @@ class TestConsole(unittest.TestCase):
         with mock.patch.dict(self.server._active, {"r": {}}):
             self.assertIn("Wait for the run", self.client.post("/api/lab/ping").json()["error"])
 
+    def test_run_accepts_tune_unchecked(self):
+        # the Scenarios form sends tune: null when the box is off; it must not 422
+        r = self.client.post("/api/run", json={"scenario_ids": ["port-scan-host"], "dwell": 0, "tune": None})
+        self.assertEqual(r.status_code, 200, r.text)
+        self._wait_idle()
+
     def test_everything_is_closed_without_sign_in(self):
         from fastapi.testclient import TestClient
         from starlette.websockets import WebSocketDisconnect

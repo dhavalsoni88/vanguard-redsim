@@ -693,7 +693,7 @@ class RunReq(BaseModel):
     target: Optional[str] = None       # override destination for this run
     source_ip: Optional[str] = None    # override source (where the generator supports it)
     allow_egress: Optional[bool] = None  # override sealed mode for this run
-    tune: bool = False                 # re-shape traffic until the sensor detects it
+    tune: Optional[bool] = None        # re-shape traffic until the sensor detects it (null = off)
 
 
 class CustomRunReq(BaseModel):
