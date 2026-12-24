@@ -92,7 +92,7 @@ a topology diagram export) rather than the GNS3 symbol itself.
 
 On the appliance console: `ip a` → note the address (e.g. `192.168.20.9`). Then on
 the **Windows 11 node's browser**: `http://192.168.20.9:8077`. That's the full
-operator console — Simulate / PCAP / Coverage / Stats.
+operator console — runs, scenarios, coverage, captures and settings.
 
 ---
 

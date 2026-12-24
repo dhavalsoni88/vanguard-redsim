@@ -23,7 +23,7 @@ environment, not a one-shot attack.
 
 RedSim now ships **scenarios for 47 of the 64** detections (everything in the
 Covered + Install-a-tool tiers except the destructive Ransomware mass-rename, which
-is documented-only). A detection becomes **▶ Fire now** in the Coverage tab when
+is documented-only). A detection becomes **Ready** on the Coverage page when
 *both* are true: a scenario is shipped (done for 47) **and** its tool is installed.
 So the one action left to you is installing the tools:
 
@@ -32,9 +32,9 @@ sudo ./install_generators.sh          # flightsim, impacket, netexec, kerbrute, 
 # on the appliance:  sudo /opt/vanguard-redsim/install_generators.sh
 ```
 
-Then open **Coverage** — the rows flip to green **▶ Fire** buttons and you can run
+Then open **Coverage** — the detections turn to **Ready** and you can fire
 each one right there. The 10 **pcap** detections need one of your own red-team
-captures (upload on the **PCAP Replay** tab); the 6 **behavioral** can't be forced.
+captures (upload on the **Captures** page); the 6 **behavioral** can't be forced.
 Before editing, set the example lab IPs/creds (`192.168.20.x`, `lab.local/admin`) in
 the scenario files or override destination/source per-run in the GUI.
 

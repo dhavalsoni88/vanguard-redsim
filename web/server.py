@@ -3,10 +3,10 @@ Vanguard-RedSim web console — FastAPI server.
 
 Serves a dark single-page console, exposes a small REST API, and streams the
 orchestrator's Febel-5 stage events over a WebSocket so the UI can show the live
-pipeline and a coverage scorecard.
+run on a timeline.
 
-The orchestrator runs synchronously (it sleeps during dwell), so a run is executed
-in a worker thread via asyncio.to_thread; the event sink hands frames back to the
+The orchestrator runs synchronously (it sleeps during dwell), so runs execute on a
+single worker thread, one after another; the event sink hands frames back to the
 event loop with call_soon_threadsafe and the broadcaster fans them out to every
 subscribed WebSocket, replaying history to late joiners.
 
@@ -16,17 +16,21 @@ Run:  uvicorn web.server:app --host 0.0.0.0 --port 8077
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import os
 import shutil
 import subprocess
 import time
+import traceback
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
 from fastapi import FastAPI, File, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from config import get_settings, apply_env_updates, reload_settings
@@ -42,6 +46,12 @@ BASE = Path(__file__).resolve().parent
 SCEN_DIR = BASE.parent / "scenarios"
 
 app = FastAPI(title="Vanguard-RedSim Console")
+app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
+
+# One worker = a queue. Two runs at once would credit each other's detections.
+_runner = ThreadPoolExecutor(max_workers=1, thread_name_prefix="redsim-run")
+_active: Dict[str, dict] = {}  # queued and running runs, oldest first
+_HISTORY_DAYS = 30
 
 _loop: Optional[asyncio.AbstractEventLoop] = None
 
@@ -90,12 +100,64 @@ async def index() -> str:
     return (BASE / "templates" / "index.html").read_text(encoding="utf-8")
 
 
+def _generators(s) -> dict:
+    inv = LabInventory(s.scopes_list, s.egress_mode, getattr(s, "allow_public_targets", False))
+    return build_registry(s, inv)
+
+
+def _is_hostname(target: str) -> bool:
+    try:
+        ipaddress.ip_network(target, strict=False)
+        return False
+    except ValueError:
+        return bool(target)
+
+
+def _scenario_state(sc: Scenario, gens: dict, s) -> tuple:
+    """Could this scenario fire right now? -> (ready|tool|egress|capture|scope, why)."""
+    gen = gens.get(sc.generator)
+    if gen is None:
+        return "tool", f"unknown generator '{sc.generator}'"
+    ok, why = gen.tool_available()
+    if not ok:
+        return "tool", why
+    if sc.generator == "external_tool":
+        binary = gen._tool_binary(sc)
+        if binary and not shutil.which(binary):
+            return "tool", f"'{binary}' is not installed"
+    if _is_hostname(sc.target):  # answered without DNS, which can hang in a sealed lab
+        if s.egress_mode == "sealed" and not sc.allow_egress and sc.target not in s.canary_egress_list:
+            return "egress", f"{sc.target} is outside the lab and egress is sealed"
+        return "ready", ""
+    ok, why = gen.precheck(sc)
+    if ok:
+        return "ready", ""
+    return ("egress" if "egress" in why else "capture" if "pcap" in why.lower() else "scope"), why
+
+
+def _recent_results(s) -> List[dict]:
+    rows = RunStore(s.resolved_data_dir()).results_since(time.time() - _HISTORY_DAYS * 86400)
+    # A demo on mock data proves nothing about the real sensor connected later.
+    return [r for r in rows if s.ndr_mock or not any(d["url"] == "(mock)" for d in r["matched_detections"])]
+
+
 @app.get("/api/scenarios")
 async def api_scenarios() -> dict:
     scens = load_scenarios(SCEN_DIR)
+    s = get_settings()
+    gens = _generators(s)
+    category = {n: c for (n, c, *_rest) in reversed(coverage_map.ENTRIES)}
+    last: Dict[str, dict] = {}
+    for r in _recent_results(s):
+        last.setdefault(r["scenario_id"], {"outcome": r["outcome"], "ts": r["ts"], "run_id": r["run_id"],
+                                           "latency_s": r["detection_latency_s"]})
+    states = {sc.id: _scenario_state(sc, gens, s) for sc in scens.values()}
     return {
         "scenarios": [
             {
+                "state": states[s.id][0], "why": states[s.id][1], "last": last.get(s.id),
+                "category": next((category[d] for d in s.expected_detections if d in category), "Other"),
+                "dwell_seconds": s.dwell_seconds,
                 "id": s.id, "name": s.name, "technique": s.technique,
                 "generator": s.generator, "target": s.target,
                 "expected_detections": s.expected_detections, "tags": s.tags,
@@ -109,12 +171,12 @@ async def api_scenarios() -> dict:
 @app.get("/api/doctor")
 async def api_doctor() -> dict:
     s = get_settings()
-    inv = LabInventory(s.scopes_list, s.egress_mode, getattr(s, "allow_public_targets", False))
-    gens = build_registry(s, inv)
+    gens = _generators(s)
     gen_status = {}
     for key, g in gens.items():
         ok, info = g.tool_available()
-        gen_status[key] = {"ready": ok, "info": info, "optional": getattr(g, "optional", False)}
+        gen_status[key] = {"ready": ok, "info": info, "label": getattr(g, "label", key),
+                           "optional": getattr(g, "optional", False)}
     from harness.llm_backend import build_backend
     backend = build_backend(s)
     bok, binfo = backend.available()
@@ -122,10 +184,14 @@ async def api_doctor() -> dict:
         "lab_scopes": s.scopes_list,
         "egress_mode": s.egress_mode,
         "dry_run": s.dry_run,
+        "canary_egress_hosts": s.canary_egress_list,
+        "allow_flightsim_egress": s.allow_flightsim_egress,
+        "default_dwell_seconds": s.default_dwell_seconds,
         "ndr_vendor": getattr(s, "ndr_vendor", "NDR"),
         "ndr_configured": s.ndr_configured,
         "ndr_mock": getattr(s, "ndr_mock", False),
         "generators": gen_status,
+        "explain_default": s.explain_default,
         "llm_backend": backend.name,
         "llm_ready": bok,
         "llm_info": binfo,
@@ -414,7 +480,12 @@ async def api_import_session(req: ImportSessionReq) -> dict:
 async def api_runs() -> dict:
     s = get_settings()
     store = RunStore(s.resolved_data_dir())
-    return {"runs": store.recent_runs()}
+    return {"runs": store.recent_runs(50)}
+
+
+@app.get("/api/active")
+async def api_active() -> dict:
+    return {"active": list(_active.values())}
 
 
 @app.get("/api/runs/{run_id}")
@@ -422,7 +493,9 @@ async def api_run_detail(run_id: str) -> dict:
     s = get_settings()
     store = RunStore(s.resolved_data_dir())
     card = store.get_run(run_id)
-    return card or {"error": "not found"}
+    if not card:
+        return {"error": "There is no run with this id"}
+    return {**card, "events": store.run_events(run_id)}
 
 
 class RunReq(BaseModel):
@@ -482,8 +555,7 @@ async def api_run(req: RunReq) -> dict:
     if not ids:
         return {"error": "no valid scenarios"}
     chosen = [_apply_overrides(scens[i], req.target, req.source_ip, req.allow_egress) for i in ids]
-    run_id = uuid.uuid4().hex[:12]
-    asyncio.create_task(asyncio.to_thread(_launch, run_id, chosen, req.dwell, req.explain))
+    run_id = _enqueue(chosen, req.dwell, req.explain)
     return {"run_id": run_id, "scenario_ids": ids}
 
 
@@ -498,9 +570,26 @@ async def api_run_custom(req: CustomRunReq) -> dict:
         "expected_detections": req.expected_detections, "complexity": req.complexity,
     })
     sc = _apply_overrides(sc, None, req.source_ip, req.allow_egress)
-    run_id = uuid.uuid4().hex[:12]
-    asyncio.create_task(asyncio.to_thread(_launch, run_id, [sc], req.dwell, req.explain))
+    run_id = _enqueue([sc], req.dwell, req.explain)
     return {"run_id": run_id, "scenario_ids": [sc.id]}
+
+
+def _enqueue(scenarios: List[Scenario], dwell: Optional[int], explain: Optional[bool]) -> str:
+    run_id = uuid.uuid4().hex[:12]
+    default = get_settings().default_dwell_seconds
+    _active[run_id] = {
+        "run_id": run_id, "done": 0, "total": len(scenarios), "running": False,
+        "label": scenarios[0].name if len(scenarios) == 1 else f"{len(scenarios)} attacks",
+    }
+    bc.publish(run_id, {
+        "type": "start", "run_id": run_id,
+        "scenarios": [{"id": s.id, "name": s.name, "technique": s.technique,
+                       "target": s.target, "expected_detections": s.expected_detections,
+                       "dwell": next(d for d in (dwell, s.dwell_seconds, default) if d is not None)}
+                      for s in scenarios],
+    })
+    _runner.submit(_launch, run_id, scenarios, dwell, explain)
+    return run_id
 
 
 def _launch(run_id: str, scenarios: List[Scenario], dwell: Optional[int],
@@ -514,22 +603,26 @@ def _launch(run_id: str, scenarios: List[Scenario], dwell: Optional[int],
             "stage": stage, "message": message, "ts": time.time(),
         })
 
-    orch = Orchestrator(settings, store=store, event_sink=sink)
     card = RunScoreCard(run_id=run_id, started_at=time.time())
-    bc.publish_threadsafe(run_id, {
-        "type": "start", "run_id": run_id,
-        "scenarios": [{"id": s.id, "name": s.name, "technique": s.technique,
-                       "target": s.target, "expected_detections": s.expected_detections}
-                      for s in scenarios],
-    })
-    for sc in scenarios:
-        res = orch.run_scenario(sc, run_id=run_id, dwell_override=dwell, explain=explain)
-        card.results.append(res)
-        bc.publish_threadsafe(run_id, {"type": "result", "run_id": run_id,
-                                       "result": res.to_dict()})
-    store.save_scorecard(card.to_dict())
-    bc.publish_threadsafe(run_id, {"type": "done", "run_id": run_id,
-                                   "scorecard": card.to_dict()})
+    error = ""
+    _active[run_id]["running"] = True
+    try:
+        orch = Orchestrator(settings, store=store, event_sink=sink)
+        for sc in scenarios:
+            res = orch.run_scenario(sc, run_id=run_id, dwell_override=dwell, explain=explain)
+            card.results.append(res)
+            _active[run_id]["done"] += 1
+            bc.publish_threadsafe(run_id, {"type": "result", "run_id": run_id,
+                                           "result": res.to_dict()})
+    except Exception as e:  # keep what already ran, and say why the rest did not
+        traceback.print_exc()
+        error = f"{type(e).__name__}: {e}"
+    try:
+        store.save_scorecard(card.to_dict())
+    finally:
+        _active.pop(run_id, None)
+        bc.publish_threadsafe(run_id, {"type": "done", "run_id": run_id, "error": error,
+                                       "scorecard": card.to_dict()})
 
 
 @app.post("/api/upload_pcap")
@@ -547,30 +640,38 @@ async def upload_pcap(file: UploadFile = File(...)) -> dict:
 @app.get("/api/coverage")
 async def api_coverage() -> dict:
     s = get_settings()
-    inv = LabInventory(s.scopes_list, s.egress_mode, getattr(s, "allow_public_targets", False))
-    gens = build_registry(s, inv)
+    gens = _generators(s)
     ready = {k: g.tool_available()[0] for k, g in gens.items()}
 
-    # map each detection NAME -> first scenario id that claims it, so the Coverage
-    # tab can show "ready to fire now" and offer a per-row Fire button.
+    # map each detection NAME -> the scenario that claims it, preferring one that
+    # could fire right now, so the Coverage page can offer it.
     scens = load_scenarios(SCEN_DIR)
+    states = {sc.id: _scenario_state(sc, gens, s) for sc in scens.values()}
     det_to_scenario: Dict[str, str] = {}
-    for sc in scens.values():
+    for sc in sorted(scens.values(), key=lambda sc: states[sc.id][0] != "ready"):
         for det in (sc.expected_detections or []):
             det_to_scenario.setdefault(det, sc.id)
+    history = coverage_map.detection_history(_recent_results(s))
 
     entries = []
     fire_now = 0
     for (n, c, a, g, how, st) in coverage_map.ENTRIES:
         sid = det_to_scenario.get(n)
         gready = ready.get(g, False)
-        ready_now = bool(sid) and gready and st in ("covered", "tool")
+        if sid:
+            state, why = states[sid]
+        else:
+            state, why = {"pcap": ("capture", "Replay a capture that contains it"),
+                          "behavioral": ("baseline", "The sensor has to learn normal behaviour first"),
+                          }.get(st, ("scenario", "No scenario ships for this detection yet"))
+        ready_now = state == "ready"
         if ready_now:
             fire_now += 1
         entries.append({
             "name": n, "category": c, "attack": a, "generator": g, "how": how,
             "status": st, "generator_ready": gready,
             "has_scenario": bool(sid), "scenario_id": sid, "ready_now": ready_now,
+            "state": state, "why": why, "history": history.get(n, []),
         })
     summary = coverage_map.summarize(ready)
     summary["with_scenario"] = sum(1 for e in entries if e["has_scenario"])
@@ -581,8 +682,7 @@ async def api_coverage() -> dict:
 @app.get("/api/stats")
 async def api_stats() -> dict:
     s = get_settings()
-    inv = LabInventory(s.scopes_list, s.egress_mode, getattr(s, "allow_public_targets", False))
-    gens = build_registry(s, inv)
+    gens = _generators(s)
     agents = {}
     for key, g in gens.items():
         ok, info = g.tool_available()

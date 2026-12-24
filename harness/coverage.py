@@ -113,6 +113,28 @@ def summarize(ready_generators: Dict[str, bool] = None) -> Dict[str, object]:
     }
 
 
+def detection_history(results: List[dict], keep: int = 5) -> Dict[str, List[dict]]:
+    """Expected detection name -> its latest scored tries, newest first.
+
+    `results` are stored scenario results, newest first (RunStore.results_since).
+    """
+    from .scoring import _matches
+    out: Dict[str, List[dict]] = {}
+    for r in results:
+        for name in r.get("expected") or []:
+            tries = out.setdefault(name, [])
+            if len(tries) >= keep:
+                continue
+            times = [d["first_timestamp"] for d in r["matched_detections"]
+                     if _matches(name, d["detection_type"])]
+            tries.append({
+                "run_id": r["run_id"], "scenario_id": r["scenario_id"], "ts": r["ts"],
+                "seen": bool(times),
+                "latency_s": round(max(0.0, min(times) - r["fire"]["started_at"]), 1) if times else None,
+            })
+    return out
+
+
 def by_category() -> Dict[str, List[Tuple[str, str, str, str, str, str]]]:
     out: Dict[str, List] = {}
     for e in ENTRIES:

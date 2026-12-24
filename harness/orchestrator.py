@@ -102,7 +102,11 @@ class Orchestrator:
 
         # EXECUTE - dwell + collect
         detections = []
-        if fire.status != FireStatus.SKIPPED:
+        self.collector.last_error = ""
+        if fire.status == FireStatus.SIMULATED and not self.s.ndr_mock:
+            # Nothing was sent: waiting is pointless, and any detection is someone else's.
+            self._emit(run_id, scenario.id, "EXECUTE", "nothing was sent, so not listening")
+        elif fire.status != FireStatus.SKIPPED:
             if dwell_override is not None:
                 dwell = dwell_override
             elif scenario.dwell_seconds is not None:
@@ -119,13 +123,19 @@ class Orchestrator:
                     expected=scenario.expected_detections,
                 )
                 self._emit(run_id, scenario.id, "EXECUTE",
-                           f"collected {len(detections)} detection(s)")
+                           f"sensor query failed: {self.collector.last_error}"
+                           if self.collector.last_error
+                           else f"collected {len(detections)} detection(s)")
             else:
                 self._emit(run_id, scenario.id, "EXECUTE",
                            "collector not configured — skipping detection scoring")
 
-        # SCORE
-        result = score_scenario(scenario, fire, detections, self.collector.configured())
+        # SCORE — a sensor we could not ask did not miss anything
+        sensor_error = self.collector.last_error
+        result = score_scenario(scenario, fire, detections,
+                                self.collector.configured() and not sensor_error)
+        if sensor_error:
+            result.notes = f"The sensor could not be queried: {sensor_error}"
 
         # ANALYZE — how it was exploited + mitigations (deterministic KB,
         # optionally enriched by Claude on a complexity-chosen model tier)

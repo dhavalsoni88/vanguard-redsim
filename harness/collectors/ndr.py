@@ -41,6 +41,7 @@ _MOCK_LIBRARY = {
 class NDRCollector:
     def __init__(self, settings) -> None:
         self.s = settings
+        self.last_error = ""  # why the latest collect() could not ask the sensor
 
     # ---------- public ----------
     def configured(self) -> bool:
@@ -49,6 +50,7 @@ class NDRCollector:
     def collect(self, src_ip: str, dst_ip: str, window_start: float,
                 window_end: float, expected: Optional[List[str]] = None) -> List[Detection]:
         """Return detections touching dst_ip (and/or src_ip) in the window."""
+        self.last_error = ""
         if self.s.ndr_mock:
             return self._mock(src_ip, dst_ip, window_start, expected or [])
         if not self.s.ndr_configured:
@@ -57,7 +59,8 @@ class NDRCollector:
             return []
         try:
             return self._collect_live(src_ip, dst_ip, window_start, window_end)
-        except Exception as e:  # pragma: no cover
+        except Exception as e:
+            self.last_error = str(e) or type(e).__name__
             print(f"[ndr] collection error: {e}")
             return []
 

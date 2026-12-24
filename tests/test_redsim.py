@@ -64,6 +64,17 @@ class TestScoring(unittest.TestCase):
         res = score_scenario(sc, self._fire(), [], True)
         self.assertEqual(res.outcome, ScenarioOutcome.MISS)
 
+    def test_unsent_attack_is_never_a_miss(self):
+        sc = Scenario.from_dict({"id": "a", "generator": "nmap",
+                                 "target": "192.168.20.55", "expected_detections": ["Brute-Force"]})
+        for status in (FireStatus.SIMULATED, FireStatus.ERROR):
+            res = score_scenario(sc, self._fire(status), [], True)
+            self.assertEqual(res.outcome, ScenarioOutcome.NOT_FIRED)
+
+    def test_nothing_expected_is_unscored(self):
+        sc = Scenario.from_dict({"id": "a", "generator": "nmap", "target": "192.168.20.55"})
+        self.assertEqual(score_scenario(sc, self._fire(), [], True).outcome, ScenarioOutcome.UNSCORED)
+
     def test_hit_and_latency(self):
         from harness.models import Detection
         start = time.time()
@@ -573,6 +584,100 @@ class TestPerScenarioEgress(unittest.TestCase):
                       target="1.1.1.1", allow_egress=False)
         self.assertTrue(_apply_overrides(sc, None, None, True).allow_egress)
         self.assertFalse(_apply_overrides(sc, None, None, None).allow_egress)
+
+
+class TestLiveSensorErrors(unittest.TestCase):
+    """An unreachable sensor, or an attack that was never sent, must not read as a miss."""
+    def _run(self, status):
+        from copy import copy
+        s = copy(get_settings())
+        s.ndr_mock, s.ndr_base_url, s.ndr_token = False, "https://ndr.invalid", "t"
+        orch = Orchestrator(s)
+        orch._dwell = mock.Mock()
+        gen = mock.Mock(label="x")
+        gen.precheck.return_value = (True, "192.168.20.55")
+        gen.fire.return_value = FireResult(status=status, generator="x", target="192.168.20.55",
+                                           started_at=time.time(), ended_at=time.time())
+        orch.generators = {"x": gen}
+        sc = Scenario.from_dict({"id": "a", "generator": "x", "target": "192.168.20.55",
+                                 "expected_detections": ["Brute-Force"]})
+        with mock.patch.object(orch.collector, "_collect_live", side_effect=OSError("refused")):
+            return orch.run_scenario(sc), orch
+
+    def test_unreachable_sensor_is_unscored(self):
+        res, _ = self._run(FireStatus.FIRED)
+        self.assertEqual(res.outcome, ScenarioOutcome.UNSCORED)
+        self.assertIn("refused", res.notes)
+
+    def test_unsent_attack_does_not_wait_or_query(self):
+        res, orch = self._run(FireStatus.SIMULATED)
+        self.assertEqual(res.outcome, ScenarioOutcome.NOT_FIRED)
+        orch._dwell.assert_not_called()
+
+
+class TestConsole(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        from copy import copy
+        from pathlib import Path
+        from fastapi.testclient import TestClient
+        from web import server
+        s = copy(get_settings())
+        s.dry_run, s.ndr_mock = True, True
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        for p in (mock.patch.object(server, "get_settings", return_value=s),
+                  mock.patch.object(type(s), "resolved_data_dir", lambda _self: Path(tmp.name))):
+            p.start()
+            self.addCleanup(p.stop)
+        self.server = server
+        self.client = TestClient(server.app)
+        self.client.__enter__()
+        self.addCleanup(self.client.__exit__, None, None, None)
+
+    def test_page_loads_nothing_from_the_internet(self):
+        import re
+        html = self.client.get("/").text
+        self.assertEqual(re.findall(r'(?:src|href)=["\']?(?:https?:)?//|url\(["\']?(?:https?:)?//', html), [])
+        assets = re.findall(r"url\((/static/[^)]+)\)", html)
+        self.assertTrue(assets)
+        for a in assets:
+            self.assertEqual(self.client.get(a).status_code, 200, a)
+
+    def test_runs_queue_one_at_a_time_and_stay_readable(self):
+        spans, real = [], self.server._launch
+
+        def timed(*a):
+            start = time.time()
+            real(*a)
+            spans.append((start, time.time()))
+        with mock.patch.object(self.server, "_launch", timed):
+            ids = [self.client.post("/api/run", json={"scenario_ids": ["ssh-bruteforce-ubuntu"], "dwell": 1})
+                   .json()["run_id"] for _ in range(2)]
+            self.assertEqual([a["run_id"] for a in self.client.get("/api/active").json()["active"]], ids)
+            end = time.time() + 20
+            while self.client.get("/api/active").json()["active"] and time.time() < end:
+                time.sleep(0.05)
+            self.server._runner.submit(lambda: None).result(5)  # the worker is really done
+        self.assertLessEqual(spans[0][1], spans[1][0])
+        run = self.client.get(f"/api/runs/{ids[0]}").json()
+        self.assertEqual(run["events"][0]["stage"], "FRAME")
+        row = next(r for r in self.client.get("/api/runs").json()["runs"] if r["run_id"] == ids[0])
+        self.assertEqual((row["seen"], row["scored"]), (1, 1))
+        cell = next(e for e in self.client.get("/api/coverage").json()["entries"] if e["name"] == "Brute-Force")
+        self.assertEqual(len(cell["history"]), 2)
+        self.assertTrue(cell["history"][0]["seen"])
+        self.server.get_settings().ndr_mock = False  # a real sensor: the demo no longer counts
+        self.assertFalse(any(e["history"] for e in self.client.get("/api/coverage").json()["entries"]))
+
+    def test_a_crash_ends_the_run_and_frees_the_queue(self):
+        with mock.patch.object(self.server, "Orchestrator", side_effect=RuntimeError("boom")):
+            rid = self.client.post("/api/run", json={"scenario_ids": ["ssh-bruteforce-ubuntu"]}).json()["run_id"]
+            with self.client.websocket_connect(f"/ws/runs/{rid}") as ws:
+                frames = [ws.receive_json(), ws.receive_json()]
+        self.assertEqual([f["type"] for f in frames], ["start", "done"])
+        self.assertIn("boom", frames[1]["error"])
+        self.assertEqual(self.client.get("/api/active").json()["active"], [])
 
 
 if __name__ == "__main__":

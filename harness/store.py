@@ -3,9 +3,20 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import statistics
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+
+def is_scored(result: Dict[str, Any]) -> bool:
+    """True when a stored result says something about the sensor.
+
+    Older runs recorded a MISS even when the attack never went out; those don't count.
+    """
+    if result.get("outcome") == "MISS":
+        return result["fire"]["status"] == "FIRED" and bool(result.get("expected"))
+    return result.get("outcome") in ("HIT", "PARTIAL")
 
 
 class RunStore:
@@ -98,9 +109,39 @@ class RunStore:
 
     def recent_runs(self, limit: int = 20) -> List[Dict[str, Any]]:
         rows = self._conn.execute(
-            "SELECT run_id, started_at, total, hits, misses, coverage_pct FROM runs "
-            "ORDER BY started_at DESC LIMIT ?",
+            "SELECT run_id, started_at, total, hits, misses, coverage_pct, scorecard_json "
+            "FROM runs ORDER BY started_at DESC LIMIT ?",
             (limit,),
+        ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            results = json.loads(d.pop("scorecard_json") or "{}").get("results", [])
+            scored = [x for x in results if is_scored(x)]
+            lat = [x["detection_latency_s"] for x in scored
+                   if x.get("detection_latency_s") is not None]
+            d["label"] = results[0]["scenario_name"] if len(results) == 1 else f"{len(results)} attacks"
+            d["scored"] = len(scored)
+            d["seen"] = sum(1 for x in scored if x["outcome"] == "HIT")
+            d["not_fired"] = sum(1 for x in results if x["fire"]["status"] != "FIRED"
+                                 and not is_scored(x))
+            d["median_latency_s"] = round(statistics.median(lat), 1) if lat else None
+            out.append(d)
+        return out
+
+    def results_since(self, since: float) -> List[Dict[str, Any]]:
+        """Scored results, newest first, each with its run_id and ts."""
+        rows = self._conn.execute(
+            "SELECT run_id, ts, result_json FROM scenario_results WHERE ts >= ? ORDER BY ts DESC",
+            (since,),
+        ).fetchall()
+        out = [{**json.loads(r["result_json"]), "run_id": r["run_id"], "ts": r["ts"]} for r in rows]
+        return [r for r in out if is_scored(r)]
+
+    def run_events(self, run_id: str) -> List[Dict[str, Any]]:
+        rows = self._conn.execute(
+            "SELECT scenario_id, stage, message, ts FROM events WHERE run_id=? ORDER BY rowid",
+            (run_id,),
         ).fetchall()
         return [dict(r) for r in rows]
 

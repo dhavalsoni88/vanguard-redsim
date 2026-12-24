@@ -125,5 +125,5 @@ for t in flightsim nmap hydra tcpreplay nxc netexec GetUserSPNs.py wmiexec.py rp
   if command -v "$t" >/dev/null 2>&1; then printf "  \033[32m✓\033[0m %s\n" "$t"; else printf "  \033[33m–\033[0m %s (missing)\n" "$t"; fi
 done
 echo
-echo "Now open the console → Coverage tab: the matching detections should show ▶ Fire."
+echo "Now open the console → Coverage: the matching detections should show Ready."
 echo "Tip: 'nxc' is NetExec; if only 'netexec' exists, set REDSIM so scenarios use it, or symlink: ln -s \$(command -v netexec) /usr/local/bin/nxc"

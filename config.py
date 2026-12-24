@@ -267,7 +267,7 @@ def get_settings() -> "Settings":
 
 
 # --------------------------------------------------------------------------
-# Runtime settings persistence (used by the web console's Settings tab).
+# Runtime settings persistence (used by the web console's Sensor and System pages).
 #
 # The appliance/service reads config from a `.env` in the working directory
 # (see vanguard-redsim.service: WorkingDirectory=/opt/vanguard-redsim). Writing
