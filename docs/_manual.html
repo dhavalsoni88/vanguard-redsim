@@ -221,6 +221,8 @@ button opens the web console directly; it is also reachable from other nodes at 
 <tr><td><span class="mono">REDSIM_LAB_HOSTS</span></td><td>192.168.20.x</td><td>Addresses of the lab machines: <span class="mono">windows_server=10.1.1.30,traffic_sink=10.1.1.9</span>.</td></tr>
 <tr><td><span class="mono">REDSIM_LAB_DOMAIN / _USER / _PASSWORD</span></td><td>lab.local / admin</td><td>The lab login attacks use on Windows and the domain.</td></tr>
 <tr><td><span class="mono">REDSIM_DRY_RUN</span></td><td>0</td><td>Global kill switch — every generator simulates, nothing fires.</td></tr>
+<tr><td><span class="mono">REDSIM_TUNE_MAX_ITERATIONS</span></td><td>3</td><td>Most fires per scenario when tuning (the Scenarios page "Tune until detected", or <span class="mono">--tune</span>).</td></tr>
+
 <tr><td><span class="mono">REDSIM_DATA_DIR</span></td><td>/var/lib/vanguard-redsim</td><td>State dir (SQLite + uploads).</td></tr>
 <tr><td><span class="mono">VECTRA_BASE_URL</span></td><td>—</td><td>NDR Brain URL. Blank = runs are UNSCORED.</td></tr>
 <tr><td><span class="mono">VECTRA_API_VERSION</span></td><td>v3</td><td><span class="mono">v2</span> or <span class="mono">v3</span>.</td></tr>
@@ -247,6 +249,7 @@ button opens the web console directly; it is also reachable from other nodes at 
 <tr><td><strong>Coverage</strong></td><td>All network detections by attack stage: missed, seen (with time to detect), ready to test, or what is missing.</td></tr>
 <tr><td><strong>Captures</strong></td><td>Upload a capture, choose how to rewrite its addresses, name what the sensor should raise, and replay it.</td></tr>
 <tr><td><strong>Sensor</strong></td><td>Address and credentials of the NDR, or mock data for a demo.</td></tr>
+<tr><td><strong>Scenarios</strong></td><td>Pick attacks and fire. <strong>Tune until the sensor detects it</strong> re-shapes the traffic and retries a miss, using known-good recipes and (if set) the AI backend, within a safe set of per-generator knobs.</td></tr>
 <tr><td><strong>Lab</strong></td><td>Addresses of the lab machines, the lab login, allowed ranges, internet egress and dry run. Applies with no restart.</td></tr>
 <tr><td><strong>System</strong></td><td>Installed generators, AI write-up, guardrails. Saves to <span class="mono">.env</span> and applies with no restart.</td></tr>
 </table>

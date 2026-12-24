@@ -506,6 +506,7 @@ pages.scenarios = async () => {
         <label class="field">Listen after each attack<select name="dwell"><option value="">As each scenario says</option><option value="30">30 s</option><option value="300">5 min</option><option value="2">2 s, for a mock sensor only</option></select></label>
         <label class="check"><input type="checkbox" name="egress"><span>Open internet egress for this run<br><span class="note">The lab firewall must allow it too</span></span></label>
         <label class="check"><input type="checkbox" name="explain" ${ai ? "" : "disabled"} ${ai && doctor.explain_default ? "checked" : ""}><span>Write an AI explanation<br><span class="note">${ai ? "Uses your Claude or ChatGPT plan" : 'Off. Choose a backend in <a href="#/system">System</a>'}</span></span></label>
+        <label class="check"><input type="checkbox" name="tune"><span>Tune until the sensor detects it<br><span class="note">Re-shapes the traffic and fires again if nothing is seen${ai ? "" : ". Uses known-good recipes only until you choose an AI backend"}. Needs a sensor and takes longer</span></span></label>
         <details><summary style="cursor:pointer">Use other addresses</summary><div class="stack" style="margin-top:12px"><label class="field">Send every attack to<input name="target" placeholder="192.168.20.55"></label><label class="field">Send from<input name="source_ip" placeholder="192.168.20.10"><span>Works for captures, nmap and installed tools</span></label></div></details>
         <p class="note" id="warn" role="status"></p><button class="btn pri" id="fire"></button></form></div>`;
     const q = $("#q", v), show = $("#show", v), form = $("#go", v);
@@ -543,7 +544,7 @@ pages.scenarios = async () => {
     q.oninput = show.onchange = list; form.oninput = side;
     form.onsubmit = async e => { e.preventDefault(); $("#fire", v).disabled = true;
       try { await fire([...chosen], {dwell: form.dwell.value ? +form.dwell.value : null, explain: ai ? form.explain.checked : null, allow_egress: form.egress.checked || null,
-        target: form.target.value.trim() || null, source_ip: form.source_ip.value.trim() || null}); } catch (err) { toast(err.message); side(); } };
+        target: form.target.value.trim() || null, source_ip: form.source_ip.value.trim() || null, tune: form.tune.checked || null}); } catch (err) { toast(err.message); side(); } };
     list(); side();
   };
 };

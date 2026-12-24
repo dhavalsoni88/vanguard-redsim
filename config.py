@@ -130,6 +130,7 @@ if _PYDANTIC:
 
         # --- Global kill switch: nothing fires, every generator simulates ---
         dry_run: bool = Field(default=False, alias="REDSIM_DRY_RUN")
+        tune_max_iterations: int = Field(default=3, alias="REDSIM_TUNE_MAX_ITERATIONS")
 
         @field_validator("egress_mode")
         @classmethod
@@ -245,6 +246,7 @@ else:  # pragma: no cover - minimal env-only fallback
             self.default_dwell_seconds = int(os.environ.get("REDSIM_DWELL_SECONDS", "90"))
             self.collect_pad_seconds = int(os.environ.get("REDSIM_COLLECT_PAD_SECONDS", "30"))
             self.dry_run = os.environ.get("REDSIM_DRY_RUN", "0") in {"1", "true", "True"}
+            self.tune_max_iterations = int(os.environ.get("REDSIM_TUNE_MAX_ITERATIONS", "3"))
 
         @property
         def scopes_list(self):

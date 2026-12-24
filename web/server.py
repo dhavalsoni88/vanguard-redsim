@@ -693,6 +693,7 @@ class RunReq(BaseModel):
     target: Optional[str] = None       # override destination for this run
     source_ip: Optional[str] = None    # override source (where the generator supports it)
     allow_egress: Optional[bool] = None  # override sealed mode for this run
+    tune: bool = False                 # re-shape traffic until the sensor detects it
 
 
 class CustomRunReq(BaseModel):
@@ -742,7 +743,7 @@ async def api_run(req: RunReq) -> dict:
     if not ids:
         return {"error": "no valid scenarios"}
     chosen = [_apply_overrides(scens[i], req.target, req.source_ip, req.allow_egress) for i in ids]
-    run_id = _enqueue(chosen, req.dwell, req.explain)
+    run_id = _enqueue(chosen, req.dwell, req.explain, req.tune)
     return {"run_id": run_id, "scenario_ids": ids}
 
 
@@ -761,7 +762,8 @@ async def api_run_custom(req: CustomRunReq) -> dict:
     return {"run_id": run_id, "scenario_ids": [sc.id]}
 
 
-def _enqueue(scenarios: List[Scenario], dwell: Optional[int], explain: Optional[bool]) -> str:
+def _enqueue(scenarios: List[Scenario], dwell: Optional[int], explain: Optional[bool],
+             tune: bool = False) -> str:
     run_id = uuid.uuid4().hex[:12]
     default = get_settings().default_dwell_seconds
     _active[run_id] = {
@@ -776,7 +778,7 @@ def _enqueue(scenarios: List[Scenario], dwell: Optional[int], explain: Optional[
                       for s in scenarios],
     })
     stop = threading.Event()
-    _jobs[run_id] = (stop, _runner.submit(_launch, run_id, scenarios, dwell, explain, stop))
+    _jobs[run_id] = (stop, _runner.submit(_launch, run_id, scenarios, dwell, explain, stop, tune))
     return run_id
 
 
@@ -806,7 +808,7 @@ def _stop_runs(ids: List[str]) -> List[str]:
 
 
 def _launch(run_id: str, scenarios: List[Scenario], dwell: Optional[int],
-            explain: Optional[bool], stop: threading.Event) -> None:
+            explain: Optional[bool], stop: threading.Event, tune: bool = False) -> None:
     settings = get_settings()
     store = RunStore(settings.resolved_data_dir())
 
@@ -824,7 +826,7 @@ def _launch(run_id: str, scenarios: List[Scenario], dwell: Optional[int],
         for sc in scenarios:
             if stop.is_set():
                 break
-            res = orch.run_scenario(sc, run_id=run_id, dwell_override=dwell, explain=explain)
+            res = orch.run_scenario(sc, run_id=run_id, dwell_override=dwell, explain=explain, tune=tune)
             card.results.append(res)
             _active[run_id]["done"] += 1
             bc.publish_threadsafe(run_id, {"type": "result", "run_id": run_id,
