@@ -4,10 +4,10 @@ id: ext-spn-sweep
 name: Kerberoasting SPN sweep (Impacket)
 technique: T1558.003
 generator: external_tool
-target: 192.168.20.30
+target: "{windows_server}"
 description: Impacket GetUserSPNs full SPN sweep.
 params:
-  command: "GetUserSPNs.py lab.local/admin:Lab123!@{target} -request"
+  command: "GetUserSPNs.py {domain}/{user}:{password}@{target} -request"
   label: impacket
   max_seconds: 150
 expected_detections: ["Kerberoasting: SPN Sweep"]

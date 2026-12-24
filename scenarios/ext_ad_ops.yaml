@@ -4,10 +4,10 @@ id: ext-ad-ops
 name: Suspicious AD operations (bloodhound-python)
 technique: T1207
 generator: external_tool
-target: 192.168.20.30
+target: "{windows_server}"
 description: BloodHound AD collection.
 params:
-  command: "bloodhound-python -d lab.local -u admin -p Lab123! -c All -dc {target}"
+  command: "bloodhound-python -d {domain} -u {user} -p {password} -c All -dc {target}"
   label: bloodhound
   max_seconds: 150
 expected_detections: ["Suspicious Active Directory Operations"]

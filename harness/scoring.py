@@ -77,17 +77,23 @@ def score_scenario(scenario: Scenario, fire: FireResult,
     n_exp = len(scenario.expected_detections)
     n_hit = len(hit_expected)
     if n_exp == 0:
-        outcome = ScenarioOutcome.HIT if matched_unique else ScenarioOutcome.MISS
+        outcome = ScenarioOutcome.UNSCORED
     elif n_hit == 0:
-        outcome = ScenarioOutcome.MISS
+        # A miss blames the sensor, so it needs an attack that really went out.
+        outcome = ScenarioOutcome.MISS if fired_for_real else ScenarioOutcome.NOT_FIRED
     elif n_hit < n_exp:
         outcome = ScenarioOutcome.PARTIAL
     else:
         outcome = ScenarioOutcome.HIT
 
     note = ""
-    if not fired_for_real and outcome != ScenarioOutcome.MISS:
-        note = f"NOTE: generator status was {fire.status.value} ({fire.reason}); detections are from mock/replay."
+    if n_exp == 0:
+        note = "No expected detections named, so there is nothing to score."
+    elif outcome == ScenarioOutcome.NOT_FIRED:
+        note = f"generator status was {fire.status.value}: {fire.reason or fire.detail}"
+    elif not fired_for_real:
+        note = f"NOTE: generator status was {fire.status.value} ({fire.reason or fire.detail})" + (
+            "; detections are from mock/replay." if fire.status == FireStatus.SIMULATED else ".")
 
     return ScenarioResult(
         scenario_id=scenario.id, scenario_name=scenario.name,

@@ -14,6 +14,16 @@ from dataclasses import dataclass
 from typing import List, Optional
 
 
+# is_private in ipaddress is not usable here: it also calls 0.0.0.0/0 private on some Pythons.
+_PRIVATE = [ipaddress.ip_network(n) for n in (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "169.254.0.0/16",
+    "127.0.0.0/8", "fc00::/7", "fe80::/10", "::1/128")]
+
+
+def is_private_range(net) -> bool:
+    return any(net.version == p.version and net.subnet_of(p) for p in _PRIVATE)
+
+
 @dataclass
 class TargetCheck:
     ok: bool
@@ -63,7 +73,7 @@ class LabInventory:
                 net = ipaddress.ip_network(target, strict=False)
             except ValueError:
                 return TargetCheck(False, None, f"invalid CIDR '{target}'")
-            if any(net.subnet_of(scope) for scope in self.networks):
+            if any(net.version == scope.version and net.subnet_of(scope) for scope in self.networks):
                 return TargetCheck(True, str(net), "range in lab scope")
             return TargetCheck(False, str(net),
                                f"range {net} is outside declared lab scopes "

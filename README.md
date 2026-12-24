@@ -123,8 +123,9 @@ python cli.py run ad-kerberoasting --explain   # deterministic + Claude narrativ
 python cli.py run ssh-bruteforce-ubuntu        # deterministic analysis only
 ```
 
-Outcomes: `HIT` (all expected detections seen), `PARTIAL`, `MISS`, `NOT_FIRED`
-(allowlist/egress refused), `UNSCORED` (collector off).
+Outcomes: `HIT` (all expected detections seen), `PARTIAL`, `MISS` (sent, not seen),
+`NOT_FIRED` (refused, tool missing or failed), `UNSCORED` (no sensor, sensor unreachable, or
+no expected detections named), `STOPPED` (you ended the run during it).
 
 ## Scenarios
 
@@ -136,7 +137,7 @@ id: my-scenario
 name: Something
 technique: T1110.001
 generator: ssh_bruteforce
-target: 192.168.20.55
+target: "{ubuntu_host}"   # address from the console's Lab page, or write one here
 params: { username: root, port: 22 }
 expected_detections: [Brute-Force]
 dwell_seconds: 90

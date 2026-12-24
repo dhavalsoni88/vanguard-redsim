@@ -4,10 +4,10 @@ id: ext-kerb-targeted
 name: Kerberoasting targeted weak cipher (Impacket)
 technique: T1558.003
 generator: external_tool
-target: 192.168.20.30
+target: "{windows_server}"
 description: Targeted RC4 TGS request.
 params:
-  command: "GetUserSPNs.py lab.local/admin:Lab123!@{target} -request-user svc_sql"
+  command: "GetUserSPNs.py {domain}/{user}:{password}@{target} -request-user svc_sql"
   label: impacket
   max_seconds: 150
 expected_detections: ["Kerberoasting: Targeted Weak Cipher Response"]

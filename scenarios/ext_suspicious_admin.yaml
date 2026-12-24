@@ -4,10 +4,10 @@ id: ext-suspicious-admin
 name: Suspicious admin action (NetExec)
 technique: T1078
 generator: external_tool
-target: 192.168.20.30
+target: "{windows_server}"
 description: Admin command execution over SMB.
 params:
-  command: "nxc smb {target} -u admin -p Lab123! -x whoami"
+  command: "nxc smb {target} -u {user} -p {password} -x whoami"
   label: netexec
   max_seconds: 150
 expected_detections: ["Suspicious Admin"]

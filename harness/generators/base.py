@@ -1,8 +1,11 @@
 """Generator base class + shared helpers."""
 from __future__ import annotations
 
+import os
 import shutil
+import signal
 import subprocess
+import threading
 import time
 from abc import ABC, abstractmethod
 from typing import List, Tuple
@@ -18,6 +21,8 @@ class Generator(ABC):
     #: True when "not available" is an expected unconfigured-optional state,
     #: not a broken/missing-tool error (changes how the UI badges it).
     optional: bool = False
+    #: set by the operator's Stop; the orchestrator swaps in the run's own event
+    stop: threading.Event = threading.Event()
 
     def __init__(self, settings, inventory) -> None:
         self.settings = settings
@@ -46,15 +51,33 @@ class Generator(ABC):
         return found or ""
 
     def _run(self, cmd: List[str], timeout: int = 300) -> Tuple[int, str]:
-        """Run a subprocess, return (rc, combined-output-tail)."""
+        """Run a subprocess, return (rc, combined-output-tail). Ends early on stop."""
+        if self.stop.is_set():
+            return 130, "stopped before it started"
         try:
-            proc = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=timeout
-            )
-            out = (proc.stdout or "") + (proc.stderr or "")
-            return proc.returncode, out[-4000:]
-        except subprocess.TimeoutExpired as e:
-            return 124, f"timeout after {timeout}s: {e}"
+            # Its own session, so a stop reaches whatever the tool itself started.
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                    text=True, start_new_session=True)
+            deadline = time.monotonic() + timeout
+            try:
+                while True:
+                    try:
+                        out, err = proc.communicate(timeout=0.25)
+                        return proc.returncode, ((out or "") + (err or ""))[-4000:]
+                    except subprocess.TimeoutExpired:
+                        if self.stop.is_set():
+                            return 130, "stopped"
+                        if time.monotonic() > deadline:
+                            return 124, f"timeout after {timeout}s"
+            finally:  # stop, timeout, or Ctrl-C in the CLI
+                if proc.returncode is None:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    proc.wait()
+                    proc.stdout.close()
+                    proc.stderr.close()
         except FileNotFoundError:
             return 127, "binary not found"
         except Exception as e:  # pragma: no cover

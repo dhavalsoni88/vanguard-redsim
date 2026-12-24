@@ -2,7 +2,7 @@ id: crypto-mining-beacon
 name: Cryptocurrency mining traffic
 technique: T1496
 generator: flightsim
-target: 192.168.20.9
+target: "{traffic_sink}"
 description: >
   Emits crypto-mining pool / stratum-style traffic via flightsim to exercise the
   NDR cryptomining detection. Needs real internet egress (flightsim calls AlphaSOC);

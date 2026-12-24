@@ -218,6 +218,8 @@ button opens the web console directly; it is also reachable from other nodes at 
 <tr><td><span class="mono">REDSIM_LAB_SCOPES</span></td><td>RFC1918</td><td>CIDRs generators may fire at. Everything else is refused.</td></tr>
 <tr><td><span class="mono">REDSIM_EGRESS_MODE</span></td><td>sealed</td><td><span class="mono">sealed</span> (internal only) or <span class="mono">controlled</span> (limited egress).</td></tr>
 <tr><td><span class="mono">REDSIM_ALLOW_PUBLIC_TARGETS</span></td><td>0</td><td>Permit public targets (only in controlled egress).</td></tr>
+<tr><td><span class="mono">REDSIM_LAB_HOSTS</span></td><td>192.168.20.x</td><td>Addresses of the lab machines: <span class="mono">windows_server=10.1.1.30,traffic_sink=10.1.1.9</span>.</td></tr>
+<tr><td><span class="mono">REDSIM_LAB_DOMAIN / _USER / _PASSWORD</span></td><td>lab.local / admin</td><td>The lab login attacks use on Windows and the domain.</td></tr>
 <tr><td><span class="mono">REDSIM_DRY_RUN</span></td><td>0</td><td>Global kill switch — every generator simulates, nothing fires.</td></tr>
 <tr><td><span class="mono">REDSIM_DATA_DIR</span></td><td>/var/lib/vanguard-redsim</td><td>State dir (SQLite + uploads).</td></tr>
 <tr><td><span class="mono">VECTRA_BASE_URL</span></td><td>—</td><td>NDR Brain URL. Blank = runs are UNSCORED.</td></tr>
@@ -236,31 +238,37 @@ button opens the web console directly; it is also reachable from other nodes at 
 <h1>6. User Guide — achieving an attack</h1>
 
 <h2>6.1 Web console (no commands)</h2>
-<p>Open <span class="mono">http://&lt;host&gt;:8077</span>. Four tabs:</p>
+<p>Open <span class="mono">http://&lt;host&gt;:8077</span>. The sidebar has these pages:</p>
 <table>
-<tr><th>Tab</th><th>Use</th></tr>
-<tr><td><strong>Simulate</strong></td><td>Pick a detection to generate and Fire it. Optional <em>destination override</em> and <em>source IP</em> apply to the next fire. Dwell selector + "Explain" toggle (Claude or Codex, per Settings).</td></tr>
-<tr><td><strong>PCAP Replay</strong></td><td>Upload a capture, choose remap mode, set new source/destination (or range maps), optional replay interface, and fire — re-origination runs server-side.</td></tr>
-<tr><td><strong>Coverage</strong></td><td>The full NDR network-detection coverage matrix; ✓ marks generators whose tool is installed.</td></tr>
-<tr><td><strong>Stats</strong></td><td>Agent (generator) status, integration status (NDR / AI backend), run KPIs.</td></tr>
-<tr><td><strong>Settings</strong></td><td>Choose and configure the AI analysis backend (Claude or ChatGPT Codex): CLI command, per-complexity models, default-explain, timeout. Live <em>detected/not found</em> badge per backend. Saves to <span class="mono">.env</span> and applies with no restart.</td></tr>
+<tr><th>Page</th><th>Use</th></tr>
+<tr><td><strong>Overview</strong></td><td>The last run attack by attack (when it fired, when the sensor saw it), what needs a decision, recent runs.</td></tr>
+<tr><td><strong>Runs</strong></td><td>Every stored run. Open one for its timeline, event log, analysis and mitigation.</td></tr>
+<tr><td><strong>Scenarios</strong></td><td>Pick attacks and fire them. Listening time, internet egress for the run, AI explanation, other target and source addresses.</td></tr>
+<tr><td><strong>Coverage</strong></td><td>All network detections by attack stage: missed, seen (with time to detect), ready to test, or what is missing.</td></tr>
+<tr><td><strong>Captures</strong></td><td>Upload a capture, choose how to rewrite its addresses, name what the sensor should raise, and replay it.</td></tr>
+<tr><td><strong>Sensor</strong></td><td>Address and credentials of the NDR, or mock data for a demo.</td></tr>
+<tr><td><strong>Lab</strong></td><td>Addresses of the lab machines, the lab login, allowed ranges, internet egress and dry run. Applies with no restart.</td></tr>
+<tr><td><strong>System</strong></td><td>Installed generators, AI write-up, guardrails. Saves to <span class="mono">.env</span> and applies with no restart.</td></tr>
 </table>
-<p>A run streams live: the pipeline lights FRAME→…→LOG, the scorecard fills, and the Analysis &amp;
-Mitigation panel explains each result. A late-joining browser replays the run history.</p>
+<p>The first visit asks you to choose the console password; reset it on the box with
+<span class="mono">python cli.py password</span>. <strong>Stop everything</strong> in the sidebar kills the running
+attack tool, ends the wait and clears the queue; the interrupted attack is marked STOPPED, never a miss.</p>
+<p>A run streams live on a timeline: a red bar when the attack is sent, a blue dot when the sensor saw it.
+Runs go one at a time; a second one waits in a queue. A late-joining browser replays the run history.</p>
 
 <h3>Example: demonstrate an SSH brute-force detection to a customer</h3>
 <ol>
-  <li>Simulate tab → optionally set Destination to the lab SSH host (e.g. <span class="mono">192.168.20.55</span>).</li>
-  <li>Set Dwell to match your NDR's detection window (or "fast" for a demo).</li>
-  <li>Click <strong>Fire</strong> on "SSH Brute-Force". Watch the pipeline and scorecard; the Brute-Force detection appears with its latency.</li>
+  <li>Scenarios → tick "SSH Brute-Force". Under <em>Use other addresses</em>, optionally send it to another lab host (e.g. <span class="mono">192.168.20.55</span>).</li>
+  <li>Keep "As each scenario says", or listen longer if your NDR is slower.</li>
+  <li>Click <strong>Fire</strong>. The blue dot on the timeline is the Brute-Force detection, with its latency.</li>
 </ol>
 
 <h3>Example: replay a customer red-team PCAP</h3>
 <ol>
-  <li>PCAP Replay tab → choose the <span class="mono">.pcap</span>.</li>
-  <li>Mode <strong>endpoints</strong> → set New source (e.g. <span class="mono">192.168.20.10</span>) and New destination (e.g. <span class="mono">192.168.20.55</span>) — collapses the capture to one lab conversation.</li>
+  <li>Captures → choose the <span class="mono">.pcap</span>.</li>
+  <li>Rewrite addresses <strong>into one conversation</strong> → set the new source (e.g. <span class="mono">192.168.20.10</span>) and destination (e.g. <span class="mono">192.168.20.55</span>) — collapses the capture to one lab conversation.</li>
   <li>(Optional) Replay interface mirrored to the sensor; blank = produce the rewritten pcap only.</li>
-  <li><strong>Re-originate &amp; replay</strong>.</li>
+  <li>Tick what the sensor should raise, then <strong>Upload and replay</strong>.</li>
 </ol>
 
 <h2>6.2 CLI</h2>
@@ -291,7 +299,7 @@ python cli.py serve --host 0.0.0.0 --port 8077            # web console</code></
 <table>
 <tr><th>Field</th><th>Meaning</th></tr>
 <tr><td>Fire status</td><td>FIRED (traffic emitted) · SIMULATED (dry-run / tool missing) · SKIPPED (allowlist/egress) · ERROR.</td></tr>
-<tr><td>Outcome</td><td>HIT (all expected detections seen) · PARTIAL · MISS · NOT_FIRED · UNSCORED (collector off).</td></tr>
+<tr><td>Outcome</td><td>HIT (all expected detections seen) · PARTIAL · MISS (sent, not seen) · NOT_FIRED (refused, tool missing or failed) · UNSCORED (no sensor, sensor unreachable, or nothing expected) · STOPPED (the operator ended the run during it).</td></tr>
 <tr><td>Detection latency</td><td>Seconds from fire start to the first matching detection — your NDR's time-to-detect.</td></tr>
 <tr><td>Observed detections</td><td>The actual NDR detection types raised in the window.</td></tr>
 <tr><td>Analysis &amp; Mitigation</td><td>How the target was exposed (root cause) + framework-mapped hardening (ATT&amp;CK, D3FEND, NIST CSF, CIS). Claude adds a narrative when <span class="mono">--explain</span> is on.</td></tr>
@@ -304,7 +312,7 @@ expected detection — a coverage gap to discuss. <strong>Latency</strong> quant
   <li><strong>Scorecard</strong> — per run: outcome + latency per scenario, and an overall coverage %.</li>
   <li><strong>Run history</strong> — <span class="mono">python cli.py runs</span> or the console; each run is stored.</li>
   <li><strong>Full JSON</strong> — <span class="mono">python cli.py show &lt;run-id&gt;</span> prints the complete scorecard (fire command, detections, latency, analysis) — pipe to a file for a report artifact.</li>
-  <li><strong>Coverage matrix</strong> — <span class="mono">python cli.py coverage</span> / Coverage tab / <span class="mono">docs/COVERAGE.md</span>: every network detection, its generator, ATT&amp;CK id, and status.</li>
+  <li><strong>Coverage matrix</strong> — <span class="mono">python cli.py coverage</span> / Coverage page / <span class="mono">docs/COVERAGE.md</span>: every network detection, its generator, ATT&amp;CK id, and status.</li>
 </ul>
 <pre><code>python cli.py show 3f9a2b7c1d04 &gt; run_report.json      # archive a run
 python cli.py suite --tags pov --dwell 120 | tee pov_session.txt</code></pre>
@@ -316,20 +324,19 @@ engine), the bench reaches the large majority. Status classes:</p>
 <tr><th>Status</th><th>Meaning</th></tr>
 <tr><td>● covered</td><td>A bundled scenario fires it today (17 detections, zero setup).</td></tr>
 <tr><td>○ tool</td><td>Scenario is shipped; install the one standard tool it drives (Impacket/NetExec/kerbrute/flightsim/…) and it fires.</td></tr>
-<tr><td>◆ pcap</td><td>Reachable by re-originating one of your captures (PCAP Replay tab).</td></tr>
+<tr><td>◆ pcap</td><td>Reachable by re-originating one of your captures (Captures page).</td></tr>
 <tr><td>– behavioral</td><td>Needs a learned baseline (the Privilege-Anomaly family) — can't be single-shot forced.</td></tr>
 </table>
 <p><strong>Scenarios ship for 47 of the 64 detections</strong> (all Covered + Tool except the destructive
-Ransomware mass-rename, which is documented-only). A detection shows <strong>▶ Fire now</strong> in the
-Coverage tab when a scenario is shipped <em>and</em> its tool is installed — so the single action that turns
+Ransomware mass-rename, which is documented-only). A detection shows <strong>Ready</strong> on the
+Coverage page when a scenario is shipped <em>and</em> its tool is installed — so the single action that turns
 the 17 out-of-box detections into ~47 is installing the extended tools:</p>
 <pre><code>sudo ./install_generators.sh
 # on the appliance:  sudo /opt/vanguard-redsim/install_generators.sh</code></pre>
 <p>That installs flightsim, Impacket, NetExec, kerbrute, BloodHound and the apt tools (hping3, tor, sqlmap,
-freerdp2, ldap-utils). The Coverage tab then shows green ▶ Fire buttons you can click per detection; the base
-appliance build already apt-installs the simpler ones. Set the example lab IPs/creds
-(<span class="mono">192.168.20.x</span>, <span class="mono">lab.local/admin</span>) in the scenario files
-or override destination/source per run in the GUI. Run <span class="mono">python cli.py coverage</span> for
+freerdp2, ldap-utils). The Coverage page then marks those detections as ready to fire; the base
+appliance build already apt-installs the simpler ones. Set your lab's addresses and login
+on the console's <strong>Lab</strong> page; every scenario follows. Run <span class="mono">python cli.py coverage</span> for
 the live matrix; the behavioral detections are flagged honestly rather than claimed.</p>
 
 <h1>10. Administration</h1>
@@ -346,7 +353,7 @@ id: smb-bruteforce
 name: SMB Brute-Force
 technique: T1110
 generator: external_tool
-target: 192.168.20.30
+target: "{windows_server}"   # address from the Lab page
 params:
   command: "nxc smb {target} -u users.txt -p passwords.txt"
   label: netexec
@@ -361,11 +368,11 @@ tags: [lateral, demo]</code></pre>
 short blue-team narrative. Two backends are supported, both under your own subscription sign-in with
 <strong>no API key</strong>: <span class="mono">claude_code</span> (the <span class="mono">claude</span> CLI,
 Pro/Max) and <span class="mono">codex</span> (OpenAI's <span class="mono">codex exec</span>, ChatGPT Plus/Pro).
-Configure it entirely from the console's <strong>Settings</strong> tab — backend, CLI command, per-complexity
+Configure it entirely from the console's <strong>System</strong> page — backend, CLI command, per-complexity
 models, default-explain and timeout — which writes <span class="mono">.env</span> and applies live (no restart);
 or set the env vars (§9) by hand. Each backend needs a one-time interactive login on the appliance console
-(<span class="mono">claude login</span> or <span class="mono">codex login</span>); the Settings tab then shows it
-as <em>detected</em>. The narrative is opt-in per run (<span class="mono">--explain</span> / console toggle, or
+(<span class="mono">claude login</span> or <span class="mono">codex login</span>); the System page then shows it
+as <em>Signed in</em>. The narrative is opt-in per run (<span class="mono">--explain</span> / console toggle, or
 <span class="mono">REDSIM_EXPLAIN_DEFAULT=1</span>) because headless calls draw on the plan's usage. Model tier
 follows scenario complexity.</p>
 
@@ -379,14 +386,14 @@ journalctl -u vanguard-redsim -f
 <tr><th>Symptom</th><th>Cause / fix</th></tr>
 <tr><td>Console unreachable from another VM</td><td>Bench has an IP on the <em>same</em> segment (<span class="mono">ip a</span>); ping it; service up (<span class="mono">systemctl status vanguard-redsim</span>); port 8077 open (no host firewall blocking).</td></tr>
 <tr><td>Appliance has no IP</td><td>Topology has no DHCP — set a static IP in <span class="mono">/etc/netplan/99-redsim.yaml</span> + <span class="mono">netplan apply</span>, or add a DHCP source.</td></tr>
-<tr><td>All scenarios SKIPPED (allowlist)</td><td><span class="mono">REDSIM_LAB_SCOPES</span> doesn't include the target subnet — edit <span class="mono">.env</span>, restart.</td></tr>
+<tr><td>All scenarios SKIPPED (allowlist)</td><td><span class="mono">REDSIM_LAB_SCOPES</span> doesn't include the target subnet — add it on the Lab page.</td></tr>
 <tr><td>Scenario SIMULATED, not FIRED</td><td>The generator's tool isn't installed, or <span class="mono">REDSIM_DRY_RUN=1</span>. Check <span class="mono">doctor</span>; install the tool.</td></tr>
 <tr><td>nmap / tcpreplay "permission denied"</td><td>Needs raw sockets — run as root or grant <span class="mono">CAP_NET_RAW</span>/<span class="mono">CAP_NET_ADMIN</span> (the installer sets these).</td></tr>
-<tr><td>Outcome UNSCORED</td><td>NDR not configured — set <span class="mono">VECTRA_BASE_URL</span> + token (or <span class="mono">VECTRA_MOCK=1</span> to demo).</td></tr>
+<tr><td>Outcome UNSCORED</td><td>NDR not configured or not reachable (the result says which) — set <span class="mono">VECTRA_BASE_URL</span> + token (or <span class="mono">VECTRA_MOCK=1</span> to demo).</td></tr>
 <tr><td>Fired but MISS</td><td>Either a real NDR coverage gap (the finding), or the sensor didn't see the traffic — confirm SPAN/mirror and placement.</td></tr>
 <tr><td>NDR 401/403</td><td>Wrong API version or expired token. Check <span class="mono">VECTRA_API_VERSION</span> (v2 token vs v3 token/OAuth2).</td></tr>
 <tr><td>PCAP run SKIPPED</td><td>Capture path missing, or a rewritten lab IP is out of scope. Check the file exists and new IPs are in <span class="mono">REDSIM_LAB_SCOPES</span>.</td></tr>
-<tr><td>AI narrative absent</td><td>Backend is <span class="mono">none</span>, the chosen CLI (<span class="mono">claude</span>/<span class="mono">codex</span>) isn't logged in or on PATH, or <span class="mono">--explain</span> not passed. Check the Settings tab badge. Deterministic analysis always shows regardless.</td></tr>
+<tr><td>AI narrative absent</td><td>Backend is <span class="mono">none</span>, the chosen CLI (<span class="mono">claude</span>/<span class="mono">codex</span>) isn't logged in or on PATH, or <span class="mono">--explain</span> not passed. Check the System page. Deterministic analysis always shows regardless.</td></tr>
 <tr><td>Appliance boot slow</td><td>Expected on first boot; cloud-init is disabled in the image so it shouldn't hang on a datasource.</td></tr>
 </table>
 
@@ -396,13 +403,20 @@ journalctl -u vanguard-redsim -f
 <tr><th>Endpoint</th><th>Method</th><th>Purpose</th></tr>
 <tr><td><span class="mono">/</span></td><td>GET</td><td>The console page.</td></tr>
 <tr><td><span class="mono">/api/scenarios</span></td><td>GET</td><td>List scenarios.</td></tr>
+<tr><td><span class="mono">/api/lab</span></td><td>GET</td><td>Lab hosts, login (password masked) and limits. Saved through <span class="mono">/api/settings</span>.</td></tr>
+<tr><td><span class="mono">/api/lab/check</span></td><td>POST</td><td>Would this <span class="mono">address</span> be allowed.</td></tr>
+<tr><td><span class="mono">/api/lab/ping</span></td><td>POST</td><td>Which allowed lab hosts answer. Refused during a run.</td></tr>
 <tr><td><span class="mono">/api/doctor</span></td><td>GET</td><td>Config + generator/integration readiness.</td></tr>
 <tr><td><span class="mono">/api/stats</span></td><td>GET</td><td>Agent status + run KPIs.</td></tr>
 <tr><td><span class="mono">/api/coverage</span></td><td>GET</td><td>Detection coverage matrix.</td></tr>
 <tr><td><span class="mono">/api/run</span></td><td>POST</td><td>Fire scenarios (with optional target/source override).</td></tr>
-<tr><td><span class="mono">/api/run_custom</span></td><td>POST</td><td>Ad-hoc run (used by the PCAP tab).</td></tr>
+<tr><td><span class="mono">/api/run_custom</span></td><td>POST</td><td>Ad-hoc run (used by the Captures page).</td></tr>
 <tr><td><span class="mono">/api/upload_pcap</span></td><td>POST</td><td>Upload a capture (multipart).</td></tr>
-<tr><td><span class="mono">/api/runs</span>, <span class="mono">/api/runs/{id}</span></td><td>GET</td><td>Run history / one scorecard.</td></tr>
+<tr><td><span class="mono">/api/runs</span>, <span class="mono">/api/runs/{id}</span></td><td>GET</td><td>Run history / one scorecard with its events.</td></tr>
+<tr><td><span class="mono">/api/session</span></td><td>GET, POST, DELETE</td><td>Signed in or not; sign in with the password; sign out. Every other endpoint needs the cookie this sets.</td></tr>
+<tr><td><span class="mono">/api/password</span></td><td>POST</td><td>Choose the password on the first visit, or change it.</td></tr>
+<tr><td><span class="mono">/api/stop</span></td><td>POST</td><td>Stop one run (<span class="mono">run_id</span>) or, without it, everything.</td></tr>
+<tr><td><span class="mono">/api/active</span></td><td>GET</td><td>Queued and running runs.</td></tr>
 <tr><td><span class="mono">/ws/runs/{run_id}</span></td><td>WS</td><td>Live run event stream (with history replay).</td></tr>
 </table>
 

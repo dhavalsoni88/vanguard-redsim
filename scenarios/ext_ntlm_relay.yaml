@@ -4,7 +4,7 @@ id: ext-ntlm-relay
 name: NTLM relay listener (Impacket)
 technique: T1557
 generator: external_tool
-target: 192.168.20.30
+target: "{windows_server}"
 description: Impacket ntlmrelayx relay listener (needs a victim auth trigger).
 params:
   command: "ntlmrelayx.py -t smb://{target} -smb2support"

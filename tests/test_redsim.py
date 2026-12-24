@@ -64,6 +64,17 @@ class TestScoring(unittest.TestCase):
         res = score_scenario(sc, self._fire(), [], True)
         self.assertEqual(res.outcome, ScenarioOutcome.MISS)
 
+    def test_unsent_attack_is_never_a_miss(self):
+        sc = Scenario.from_dict({"id": "a", "generator": "nmap",
+                                 "target": "192.168.20.55", "expected_detections": ["Brute-Force"]})
+        for status in (FireStatus.SIMULATED, FireStatus.ERROR):
+            res = score_scenario(sc, self._fire(status), [], True)
+            self.assertEqual(res.outcome, ScenarioOutcome.NOT_FIRED)
+
+    def test_nothing_expected_is_unscored(self):
+        sc = Scenario.from_dict({"id": "a", "generator": "nmap", "target": "192.168.20.55"})
+        self.assertEqual(score_scenario(sc, self._fire(), [], True).outcome, ScenarioOutcome.UNSCORED)
+
     def test_hit_and_latency(self):
         from harness.models import Detection
         start = time.time()
@@ -94,7 +105,7 @@ class TestScoring(unittest.TestCase):
 
 class TestScenarios(unittest.TestCase):
     def test_all_load(self):
-        scens = load_scenarios(SCEN_DIR)
+        scens = load_scenarios(SCEN_DIR, get_settings().hosts)
         self.assertGreaterEqual(len(scens), 13)
         for s in scens.values():
             self.assertTrue(s.generator)
@@ -105,7 +116,7 @@ class TestScenarios(unittest.TestCase):
         from harness.inventory import LabInventory
         s = get_settings()
         gens = build_registry(s, LabInventory(["192.168.20.0/24"]))
-        scens = load_scenarios(SCEN_DIR)
+        scens = load_scenarios(SCEN_DIR, get_settings().hosts)
         for sc in scens.values():
             self.assertIn(sc.generator, gens, f"{sc.id} -> unknown generator {sc.generator}")
 
@@ -119,7 +130,7 @@ class TestOrchestratorMock(unittest.TestCase):
         s.egress_mode = "sealed"
         orch = Orchestrator(s)
         orch._dwell = lambda sec: None
-        scens = load_scenarios(SCEN_DIR)
+        scens = load_scenarios(SCEN_DIR, get_settings().hosts)
         res = orch.run_scenario(scens["ssh-bruteforce-ubuntu"])
         self.assertEqual(res.outcome, ScenarioOutcome.HIT)
 
@@ -251,6 +262,57 @@ class TestSettingsPersistence(unittest.TestCase):
             config.reload_settings()
 
 
+class TestLab(unittest.TestCase):
+    """The lab's own addresses and login, set in the console and kept in .env."""
+
+    def setUp(self):
+        import tempfile, config
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.addCleanup(config.reload_settings)  # runs after the environment is put back
+        env = mock.patch.dict(os.environ, {"REDSIM_ENV_FILE": os.path.join(tmp.name, ".env")})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_odd_passwords_survive_a_restart(self):
+        import config
+        from dotenv import dotenv_values
+        for value in ("Lab123!", "a #b", "it's", 'say "hi"', "back\\slash", "back\\'both", "$HOME", " pad ", "#x", "a=b", ""):
+            path = config.apply_env_updates({"REDSIM_LAB_PASSWORD": value})
+            self.assertEqual(dotenv_values(path)["REDSIM_LAB_PASSWORD"], value)
+            del os.environ["REDSIM_LAB_PASSWORD"]  # as after a restart: only the file is left
+            self.assertEqual(config.reload_settings().lab_password, value)
+        before = path.read_text()
+        for value in ("x\nREDSIM_LAB_SCOPES=0.0.0.0/0", "${HOME}"):
+            with self.assertRaises(ValueError):
+                config.apply_env_updates({"REDSIM_LAB_PASSWORD": value})
+        self.assertEqual(path.read_text(), before)
+
+    def test_every_scenario_follows_the_lab_hosts(self):
+        import config
+        os.environ["REDSIM_LAB_HOSTS"] = "windows_server=10.1.1.30, traffic_sink=10.1.1.9"
+        scens = load_scenarios(SCEN_DIR, config.reload_settings().hosts)
+        self.assertEqual(scens["rdp-recon"].target, "10.1.1.30")
+        self.assertEqual(scens["c2-hidden-tunnel"].params["extra"], ["--sink", "10.1.1.9"])
+        self.assertEqual(scens["port-scan-host"].target, "192.168.20.55")  # not changed, keeps its default
+        for sc in scens.values():
+            self.assertNotIn("{", sc.target, sc.id)
+
+    def test_login_is_one_argument_and_stays_out_of_results(self):
+        from copy import copy
+        from harness.generators.external_tool import ExternalToolGenerator
+        s = copy(get_settings())
+        s.dry_run, s.lab_domain, s.lab_user, s.lab_password = False, "corp.lab", "tester", "p w'{ip}"
+        g = ExternalToolGenerator(s, LabInventory(["192.168.20.0/24"], "sealed", False))
+        sc = Scenario.from_dict({"id": "x", "generator": "external_tool", "target": "192.168.20.20",
+                                 "params": {"command": "echo {domain}/{user}:{password}@{target} {other}"}})
+        self.assertEqual(g._build_cmd(sc), ["echo", "corp.lab/tester:p w'{ip}@192.168.20.20", "{other}"])
+        res = g.fire(sc)
+        self.assertEqual(res.status, FireStatus.FIRED)
+        self.assertIn("corp.lab/tester:****@", res.stdout_tail)
+        self.assertNotIn("p w'", str(res))
+
+
 class TestAnalysis(unittest.TestCase):
     def test_deterministic_analysis_without_llm(self):
         from harness.analysis import build_analysis
@@ -298,7 +360,7 @@ class TestAnalysis(unittest.TestCase):
         s.llm_backend = "none"
         orch = Orchestrator(s)
         orch._dwell = lambda sec: None
-        scens = load_scenarios(SCEN_DIR)
+        scens = load_scenarios(SCEN_DIR, get_settings().hosts)
         res = orch.run_scenario(scens["ssh-bruteforce-ubuntu"])
         self.assertIsNotNone(res.analysis)
         self.assertTrue(res.analysis["mitigations"])
@@ -573,6 +635,265 @@ class TestPerScenarioEgress(unittest.TestCase):
                       target="1.1.1.1", allow_egress=False)
         self.assertTrue(_apply_overrides(sc, None, None, True).allow_egress)
         self.assertFalse(_apply_overrides(sc, None, None, None).allow_egress)
+
+
+class TestLiveSensorErrors(unittest.TestCase):
+    """An unreachable sensor, or an attack that was never sent, must not read as a miss."""
+    def _run(self, status):
+        from copy import copy
+        s = copy(get_settings())
+        s.ndr_mock, s.ndr_base_url, s.ndr_token = False, "https://ndr.invalid", "t"
+        orch = Orchestrator(s)
+        orch._dwell = mock.Mock()
+        gen = mock.Mock(label="x")
+        gen.precheck.return_value = (True, "192.168.20.55")
+        gen.fire.return_value = FireResult(status=status, generator="x", target="192.168.20.55",
+                                           started_at=time.time(), ended_at=time.time())
+        orch.generators = {"x": gen}
+        sc = Scenario.from_dict({"id": "a", "generator": "x", "target": "192.168.20.55",
+                                 "expected_detections": ["Brute-Force"]})
+        with mock.patch.object(orch.collector, "_collect_live", side_effect=OSError("refused")):
+            return orch.run_scenario(sc), orch
+
+    def test_unreachable_sensor_is_unscored(self):
+        res, _ = self._run(FireStatus.FIRED)
+        self.assertEqual(res.outcome, ScenarioOutcome.UNSCORED)
+        self.assertIn("refused", res.notes)
+
+    def test_unsent_attack_does_not_wait_or_query(self):
+        res, orch = self._run(FireStatus.SIMULATED)
+        self.assertEqual(res.outcome, ScenarioOutcome.NOT_FIRED)
+        orch._dwell.assert_not_called()
+
+
+class TestStopKillsTool(unittest.TestCase):
+    def _gen(self):
+        import threading
+        from harness.generators.external_tool import ExternalToolGenerator
+        s = get_settings()
+        gen = ExternalToolGenerator(s, LabInventory(s.scopes_list, "sealed", False))
+        gen.stop = threading.Event()
+        return gen
+
+    def test_stop_and_timeout_kill_the_tool_and_its_children(self):
+        import tempfile, threading
+        for how in ("stop", "timeout"):
+            with self.subTest(how), tempfile.TemporaryDirectory() as d:
+                gen, beat = self._gen(), os.path.join(d, "beat")
+                if how == "stop":
+                    threading.Timer(0.6, gen.stop.set).start()
+                # the tool starts a child that keeps writing; the child has to die too
+                child = f"while :; do echo x >> {beat}; sleep 0.05; done"
+                rc, _ = gen._run(["sh", "-c", f"({child}) & wait"], timeout=30 if how == "stop" else 1)
+                self.assertEqual(rc, 130 if how == "stop" else 124)
+                time.sleep(0.2)
+                size = os.path.getsize(beat)
+                self.assertGreater(size, 0)
+                time.sleep(0.3)
+                self.assertEqual(os.path.getsize(beat), size)
+
+    def test_nothing_starts_after_stop_and_normal_output_is_kept(self):
+        gen = self._gen()
+        self.assertEqual(gen._run(["sh", "-c", "echo out; echo err >&2; exit 3"]), (3, "out\nerr\n"))
+        self.assertEqual(gen._run(["no-such-tool"])[0], 127)
+        gen.stop.set()
+        self.assertEqual(gen._run(["echo", "hi"])[0], 130)
+
+
+class TestConsole(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        from copy import copy
+        from pathlib import Path
+        from fastapi.testclient import TestClient
+        from web import server
+        from web import auth
+        s = copy(get_settings())
+        s.dry_run, s.ndr_mock = True, True
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        s.data_dir = tmp.name
+        for m in (server, auth):
+            p = mock.patch.object(m, "get_settings", return_value=s)
+            p.start()
+            self.addCleanup(p.stop)
+        self.addCleanup(auth._tries.clear)
+        self.server, self.auth, self.dir = server, auth, Path(tmp.name)
+        self.client = TestClient(server.app)
+        self.client.__enter__()
+        self.addCleanup(self.client.__exit__, None, None, None)
+        self.assertEqual(self.client.post("/api/password", json={"password": "lab password"}).status_code, 200)
+
+    def _wait_idle(self):
+        end = time.time() + 20
+        while self.client.get("/api/active").json()["active"] and time.time() < end:
+            time.sleep(0.05)
+        self.server._runner.submit(lambda: None).result(5)  # the worker is really done
+
+    def _save(self, **fields):
+        return self.client.post("/api/settings", json=fields).json()
+
+    def test_lab_page_saves_and_refuses(self):
+        import config
+        env = self.dir / "env"
+        self.addCleanup(config.reload_settings)
+        p = mock.patch.dict(os.environ, {"REDSIM_ENV_FILE": str(env)})
+        p.start()
+        self.addCleanup(p.stop)
+        self.assertTrue(self._save(lab_hosts={"windows_server": " 10.1.1.30 ", "whole_subnet": "10.1.1.7/24"},
+                                   lab_scopes="10.1.1.5/24\n10.1.1.0/24, 192.168.9.0/24", lab_password="s3cret pw",
+                                   canary_egress_hosts="google.com", dry_run=True)["ok"])
+        s = config.get_settings()
+        self.assertEqual((s.hosts["windows_server"], s.hosts["whole_subnet"]), ("10.1.1.30", "10.1.1.0/24"))
+        self.assertEqual(s.scopes_list, ["10.1.1.0/24", "192.168.9.0/24"])
+        self.assertTrue(s.dry_run)
+
+        saved = env.read_text()
+        for bad in ({"lab_hosts": {"windows_server": "--script=x"}}, {"lab_hosts": {"windows_server": "10.1.1.0/24"}},
+                    {"lab_hosts": {"nobody": "10.1.1.1"}}, {"lab_scopes": "0.0.0.0/0"}, {"lab_scopes": "8.8.8.0/24"},
+                    {"lab_scopes": "10.0.0.0/8 oops"}, {"lab_scopes": " "}, {"egress_mode": "wide"},
+                    {"canary_egress_hosts": "http://x"}, {"lab_user": "a\nREDSIM_LAB_SCOPES=0.0.0.0/0"}):
+            self.assertIn("error", self._save(**bad), bad)
+        self.assertEqual(env.read_text(), saved)
+        self._save(lab_password="********", lab_user="tester")  # stars mean unchanged
+        self.assertEqual(config.get_settings().lab_password, "s3cret pw")
+
+    def test_lab_page_shows_what_would_be_refused(self):
+        self.server.get_settings().lab_scopes = "192.168.20.0/27"
+        body = self.client.get("/api/lab")
+        self.assertNotIn(get_settings().lab_password, body.text)
+        hosts = {h["name"]: h for h in body.json()["hosts"]}
+        self.assertTrue(hosts["windows_server"]["allowed"])
+        self.assertFalse(hosts["ubuntu_host"]["allowed"])
+        self.assertEqual(len(hosts["windows_server"]["used_by"]), 16)
+        self.assertEqual(len(hosts["replay_source"]["used_by"]), 1)
+        for address, ok in (("192.168.20.30", True), ("192.168.20.0/24", False), ("8.8.8.8", False), ("fd00::/8", False)):
+            self.assertEqual(self.client.post("/api/lab/check", json={"address": address}).json()["ok"], ok, address)
+
+    def test_ping_asks_only_allowed_hosts_and_never_during_a_run(self):
+        s = self.server.get_settings()
+        s.lab_scopes = "192.168.20.0/27"
+        self.assertIn("Dry run", self.client.post("/api/lab/ping").json()["error"])
+        fake = self.dir / "nmap"
+        fake.write_text('#!/bin/sh\necho "$@" >&2\necho "Host: 192.168.20.30 ()\tStatus: Up"\n')
+        fake.chmod(0o755)
+        s.dry_run, s.nmap_path = False, str(fake)
+        self.assertEqual(self.client.post("/api/lab/ping").json()["answers"],
+                         {"192.168.20.30": True, "192.168.20.20": False, "192.168.20.9": False})
+        with mock.patch.dict(self.server._active, {"r": {}}):
+            self.assertIn("Wait for the run", self.client.post("/api/lab/ping").json()["error"])
+
+    def test_everything_is_closed_without_sign_in(self):
+        from fastapi.testclient import TestClient
+        from starlette.websockets import WebSocketDisconnect
+        stranger = TestClient(self.server.app)
+        opened = []
+        for r in self.server.app.routes:
+            path = r.path.replace("{run_id}", "x")
+            for method in getattr(r, "methods", None) or []:
+                if stranger.request(method, path).status_code != 401:
+                    opened.append(path)
+        self.assertEqual(set(opened), {"/", "/api/session", "/api/password"})
+        with self.assertRaises(WebSocketDisconnect):
+            with stranger.websocket_connect("/ws/runs/x"):
+                pass
+        # and a stranger cannot take over a console that already has a password
+        self.assertEqual(stranger.post("/api/password", json={"password": "mine now!"}).status_code, 403)
+
+    def test_sign_in_sign_out_and_reset(self):
+        from fastapi.testclient import TestClient
+        other = TestClient(self.server.app)
+        self.assertEqual(other.post("/api/session", json={"password": "nope"}).status_code, 403)
+        r = other.post("/api/session", json={"password": "lab password"})
+        self.assertIn("httponly", r.headers["set-cookie"].lower())
+        self.assertIn("samesite=strict", r.headers["set-cookie"].lower())
+        self.assertEqual(other.get("/api/active").status_code, 200)
+        kept = other.cookies[self.auth.COOKIE]
+        other.delete("/api/session")
+        other.cookies.set(self.auth.COOKIE, kept)  # a copied cookie dies with the session
+        self.assertEqual(other.get("/api/active").status_code, 401)
+        saved = self.dir / "console_password.json"
+        self.assertNotIn("lab password", saved.read_text())
+        self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
+        self.auth.set_password("a new password")  # what `cli.py password` does
+        self.assertEqual(self.client.get("/api/active").status_code, 401)
+
+    def test_guessing_is_slowed_down(self):
+        for _ in range(self.auth.MAX_TRIES):
+            self.assertEqual(self.auth.check("guess", "10.0.0.9"), "Wrong password")
+        self.assertIn("Wait", self.auth.check("lab password", "10.0.0.9"))
+        self.assertEqual(self.auth.check("lab password", "10.0.0.10"), "")
+
+    def test_unwritable_data_dir_does_not_reopen_first_visit(self):
+        with mock.patch.object(type(self.auth.get_settings()), "resolved_data_dir",
+                               lambda _s: self.dir / "elsewhere"):
+            self.assertTrue(self.auth.is_set())
+
+    def test_shutdown_waits_until_the_attack_is_over(self):
+        import asyncio
+        rid = self.client.post("/api/run", json={"scenario_ids": ["ssh-bruteforce-ubuntu"], "dwell": 60}).json()["run_id"]
+        job = self.server._jobs[rid][1]
+        while not job.running():
+            time.sleep(0.02)
+        asyncio.run(self.server._shutdown())
+        self.assertTrue(job.done())
+
+    def test_stop_ends_the_wait_and_empties_the_queue(self):
+        body = {"scenario_ids": ["ssh-bruteforce-ubuntu", "port-scan-host"], "dwell": 60}
+        first, second = (self.client.post("/api/run", json=body).json()["run_id"] for _ in range(2))
+        end = time.time() + 5
+        while time.time() < end and not any(f.get("message", "").startswith("dwell")
+                                            for f in self.server.bc.history[first]):
+            time.sleep(0.02)
+        began = time.time()
+        self.assertEqual(set(self.client.post("/api/stop", json={}).json()["stopped"]), {first, second})
+        self._wait_idle()
+        self.assertLess(time.time() - began, 5)
+        results = self.client.get(f"/api/runs/{first}").json()["results"]
+        self.assertEqual([r["outcome"] for r in results], ["STOPPED"])
+        self.assertEqual([f["type"] for f in self.server.bc.history[second]], ["start", "done"])
+        self.assertIn("error", self.client.get(f"/api/runs/{second}").json())
+
+    def test_page_loads_nothing_from_the_internet(self):
+        import re
+        html = self.client.get("/").text
+        self.assertEqual(re.findall(r'(?:src|href)=["\']?(?:https?:)?//|url\(["\']?(?:https?:)?//', html), [])
+        assets = re.findall(r"url\((/static/[^)]+)\)", html)
+        self.assertTrue(assets)
+        for a in assets:
+            self.assertEqual(self.client.get(a).status_code, 200, a)
+
+    def test_runs_queue_one_at_a_time_and_stay_readable(self):
+        spans, real = [], self.server._launch
+
+        def timed(*a):
+            start = time.time()
+            real(*a)
+            spans.append((start, time.time()))
+        with mock.patch.object(self.server, "_launch", timed):
+            ids = [self.client.post("/api/run", json={"scenario_ids": ["ssh-bruteforce-ubuntu"], "dwell": 1})
+                   .json()["run_id"] for _ in range(2)]
+            self.assertEqual([a["run_id"] for a in self.client.get("/api/active").json()["active"]], ids)
+            self._wait_idle()
+        self.assertLessEqual(spans[0][1], spans[1][0])
+        run = self.client.get(f"/api/runs/{ids[0]}").json()
+        self.assertEqual(run["events"][0]["stage"], "FRAME")
+        row = next(r for r in self.client.get("/api/runs").json()["runs"] if r["run_id"] == ids[0])
+        self.assertEqual((row["seen"], row["scored"]), (1, 1))
+        cell = next(e for e in self.client.get("/api/coverage").json()["entries"] if e["name"] == "Brute-Force")
+        self.assertEqual(len(cell["history"]), 2)
+        self.assertTrue(cell["history"][0]["seen"])
+        self.server.get_settings().ndr_mock = False  # a real sensor: the demo no longer counts
+        self.assertFalse(any(e["history"] for e in self.client.get("/api/coverage").json()["entries"]))
+
+    def test_a_crash_ends_the_run_and_frees_the_queue(self):
+        with mock.patch.object(self.server, "Orchestrator", side_effect=RuntimeError("boom")):
+            rid = self.client.post("/api/run", json={"scenario_ids": ["ssh-bruteforce-ubuntu"]}).json()["run_id"]
+            with self.client.websocket_connect(f"/ws/runs/{rid}") as ws:
+                frames = [ws.receive_json(), ws.receive_json()]
+        self.assertEqual([f["type"] for f in frames], ["start", "done"])
+        self.assertIn("boom", frames[1]["error"])
+        self.assertEqual(self.client.get("/api/active").json()["active"], [])
 
 
 if __name__ == "__main__":

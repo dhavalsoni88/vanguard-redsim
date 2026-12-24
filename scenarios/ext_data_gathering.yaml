@@ -4,10 +4,10 @@ id: ext-data-gathering
 name: Data gathering (SMB bulk pull)
 technique: T1074
 generator: external_tool
-target: 192.168.20.30
+target: "{windows_server}"
 description: Bulk SMB collection.
 params:
-  command: "nxc smb {target} -u admin -p Lab123! --spider_folder SHARE --pattern ."
+  command: "nxc smb {target} -u {user} -p {password} --spider_folder SHARE --pattern ."
   label: netexec
   max_seconds: 150
 expected_detections: ["Data Gathering"]

@@ -47,7 +47,7 @@ def main():
     check("out-of-scope private refused", not inv.check("172.31.0.5").ok)
 
     # --- scenarios load ---
-    scens = load_scenarios(SCEN_DIR)
+    scens = load_scenarios(SCEN_DIR, get_settings().hosts)
     check("scenarios loaded (>=13)", len(scens) >= 13)
     check("ssh scenario present", "ssh-bruteforce-ubuntu" in scens)
     check("nmap scenario present", "port-scan-host" in scens)

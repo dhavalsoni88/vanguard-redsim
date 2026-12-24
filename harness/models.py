@@ -19,6 +19,7 @@ class ScenarioOutcome(str, Enum):
     MISS = "MISS"          # fired, but no matching detection in window
     PARTIAL = "PARTIAL"    # some expected detections observed, not all
     NOT_FIRED = "NOT_FIRED"  # did not fire -> cannot be scored
+    STOPPED = "STOPPED"          # the operator ended the run during this attack
     UNSCORED = "UNSCORED"  # fired, but collector not configured
 
 

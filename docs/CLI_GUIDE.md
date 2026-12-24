@@ -128,12 +128,17 @@ python cli.py serve --host 0.0.0.0 --port 8077   # web console
 
 ## 7. Configuration (`.env`)
 
-Key settings (full list in `.env.example`):
+Key settings (full list in `.env.example`). The console's **Lab**, **Sensor** and **System**
+pages write most of them for you and apply them without a restart. After editing the file by
+hand, restart the service. A variable set in the real environment, such as on a Docker node,
+wins over the file at the next start.
 
 | Variable | Purpose |
 |---|---|
 | `REDSIM_LAB_SCOPES` | CIDRs generators may fire at. **Everything else is refused.** |
 | `REDSIM_EGRESS_MODE` | `sealed` (internal only) or `controlled` (limited egress). |
+| `REDSIM_LAB_HOSTS` | Addresses of the lab machines, as `windows_server=10.1.1.30,traffic_sink=10.1.1.9`. Names left out keep their default. |
+| `REDSIM_LAB_DOMAIN` / `REDSIM_LAB_USER` / `REDSIM_LAB_PASSWORD` | The lab login attacks use on Windows and the domain. |
 | `REDSIM_DRY_RUN` | `1` = global kill switch; every generator simulates. |
 | `VECTRA_BASE_URL` + `VECTRA_API_TOKEN` (or `VECTRA_CLIENT_ID`/`SECRET`) | Turns on detection scoring. Without it, runs fire & log but are `UNSCORED`. |
 | `VECTRA_MOCK` | `1` = score against canned detections (demo/dev, no appliance). |
@@ -158,11 +163,10 @@ sudo /opt/vanguard-redsim/install_generators.sh   # appliance, after first boot
 ```
 
 It installs flightsim, Impacket, NetExec, kerbrute, BloodHound, plus hping3 / tor /
-sqlmap / freerdp2 / ldap-utils. Then the **Coverage** tab shows a green **▶ Fire**
-button on every detection whose scenario + tool are both ready — click to run it.
-The extended scenarios use example lab values (`192.168.20.x`, `lab.local/admin`,
-`Lab123!`); edit them in `scenarios/ext_*.yaml` or override destination/source per
-run. The 10 **pcap** detections need your own capture (PCAP Replay tab); the 6
+sqlmap / freerdp2 / ldap-utils. Then the **Coverage** page marks every detection
+whose scenario + tool are both ready as **Ready**: select it and fire.
+The scenarios start with example lab addresses and an example login: set your own once on the
+console's **Lab** page and every scenario follows. The 10 **pcap** detections need your own capture (Captures page); the 6
 **behavioral** (Privilege-Anomaly) need a learned baseline and can't be single-shot.
 
 ## 8. Writing your own scenario
@@ -175,7 +179,7 @@ name: Human readable name
 technique: T1110.001            # ATT&CK id (drives the mitigation KB + model tier)
 generator: ssh_bruteforce       # ssh_bruteforce | flightsim | nmap | external_tool
                                 #  | pcap_reorigin | pcap_replay | atomic
-target: 192.168.20.55           # lab host or CIDR (must be in REDSIM_LAB_SCOPES)
+target: "{ubuntu_host}"         # a lab host by name, or an address or CIDR (must be in REDSIM_LAB_SCOPES)
 params: { ... }                 # generator-specific (see below)
 expected_detections: [Brute-Force]   # NDR detection names you expect to fire
 dwell_seconds: 90
@@ -183,12 +187,17 @@ complexity: simple              # simple|moderate|complex -> LLM model tier
 tags: [recon, demo]
 ```
 
+Lab host names: `{windows_server}`, `{domain_controller}`, `{ubuntu_host}`, `{web_server}`, `{traffic_sink}`, `{whole_subnet}`, `{replay_source}`.
+They work in `target` and anywhere in `params`; the addresses come from the Lab page. Keep the
+quotes, YAML needs them. `update.sh` resets the shipped scenario files, so put changes in a file
+of your own.
+
 ### Generator params cheat-sheet
 
 - **ssh_bruteforce** — `username`, `port`, `wordlist`, `tasks`, `stop_on_success`
 - **flightsim** — `module` (c2 | miner | tunnel-dns | tunnel-icmp | dga | …), `extra: ["--sink","<lab-ip>"]` (required in sealed egress)
 - **nmap** — `profile` (port_scan | port_sweep | darknet | rdp_recon | rpc_recon | smb_recon | full | raw), `ports`, `flags: [...]`
-- **external_tool** — `command` (template; `{target}` / `{ip}` / `{source_ip}` substituted), `label`. The workhorse for Impacket / NetExec / kerbrute / sqlmap / hping3.
+- **external_tool** — `command` (template; `{target}` / `{ip}` / `{source_ip}` and the lab login `{domain}` / `{user}` / `{password}` substituted), `label`. The workhorse for Impacket / NetExec / kerbrute / sqlmap / hping3.
 - **pcap_reorigin** — `pcap`, `mode` (endpoints | pnat | map), `new_src`/`lab_src`, `pnat: ["oldCIDR:newCIDR"]`, `iface` (blank = rewrite only), `mbps`, `loop`
 - **atomic** — `atomic` (ATT&CK test id), `test_numbers`
 
@@ -240,20 +249,73 @@ produces the re-originated `.pcap` for you to replay later.
 python cli.py serve            # then open http://<host>:8077
 ```
 
-Five tabs:
+### Sign-in
 
-- **Simulate** — pick any detection to generate and Fire it; set a **destination
-  override** and optional **source IP** that apply to the next fire; dwell selector;
-  "Explain" toggle; live pipeline + scorecard + Analysis/Mitigation.
-- **PCAP Replay** — upload a capture, choose remap mode, set new source/destination
-  (or range maps), optional replay interface, and fire — the re-origination runs
-  server-side; nothing to type.
-- **Coverage** — the full detection coverage matrix, with a `✓` on generators whose
-  tool is installed.
-- **Stats** — agent (generator) status, integration status (NDR / AI backend), and
-  run KPIs (runs recorded, average coverage).
-- **Settings** — configure the AI analysis backend (see below), no commands or file
-  editing.
+The first visit asks you to choose the console password. Do that right after installing:
+until then, whoever opens the page first chooses it. Or set it on the box beforehand:
+
+```bash
+python cli.py password         # set or reset it; signs every browser out
+```
+
+Run it from the install folder, so it reads the same `.env` as the service. On a host set up
+with `install.sh`:
+
+```bash
+cd /opt/vanguard-redsim && sudo .venv/bin/python cli.py password
+```
+
+There is one shared password for everybody. A sign-in lasts 12 hours, or until the console
+restarts. Five wrong tries block that address for a minute. The console speaks plain HTTP, so the
+password crosses the lab network unencrypted: use one you use nowhere else, or put an HTTPS proxy
+in front.
+
+Scripts that call the API sign in first and keep the cookie:
+
+```bash
+curl -c jar -H 'Content-Type: application/json' -d '{"password":"..."}' http://<host>:8077/api/session
+```
+
+```bash
+curl -b jar http://<host>:8077/api/runs
+```
+
+### Stopping
+
+**Stop everything** is in the sidebar whenever something runs, and each run has its own
+**Stop this run**. It kills the attack tool and whatever that started, ends the wait, and clears the
+queue. The attack it interrupted is marked `STOPPED` and never counts as a miss. Traffic already
+sent, and anything a tool already changed on a target, stays as it is.
+
+### Pages
+
+The sidebar has two groups.
+
+**Test**
+
+- **Overview**: the last run attack by attack (when it fired, when the sensor saw it),
+  what needs a decision, and recent runs.
+- **Runs**: every stored run. Open one for its timeline, event log, and the analysis and
+  mitigation of each attack. Runs in progress also show in the sidebar.
+- **Scenarios**: pick one or more attacks and fire them. Set how long to listen after each
+  attack (each scenario's own wait by default), internet egress for this run, an AI
+  explanation, and other target or source addresses.
+- **Coverage**: all 64 detections by attack stage: missed, seen (with the time to detect),
+  ready to test, or what is missing. Results are from the last 30 days.
+- **Captures**: upload a capture, choose how to rewrite its addresses, name what the sensor
+  should raise, and replay it. Without an interface it is only rewritten, not sent.
+
+**Manage**
+
+- **Lab**: addresses of the lab machines, the lab login, the allowed address ranges, internet
+  egress and dry run. It can ping the hosts and tell you whether an address would be allowed.
+  Only private ranges can be added here; a public one has to go in `.env` by hand.
+- **Sensor**: address and credentials of the NDR, or mock data for a demo.
+- **System**: which generators are installed, the AI write-up
+  (see below), guardrails, and the console password.
+
+Runs go one at a time, and a second one waits in a queue, so one run never takes credit
+for another's detections. The page needs no internet: fonts and styles come from the appliance.
 
 All runs stream live over WebSocket; a late joiner sees the history replay.
 
@@ -269,45 +331,45 @@ under your own **interactive subscription sign-in** on the box — **no API key*
 
 ### Configure it from the GUI (recommended)
 
-Open the console → **⚙ Settings** tab:
+Open the console → **System** → **AI write-up**:
 
-1. **Backend** — `none`, `Claude Code`, or `ChatGPT Codex`. The panel shows a live
-   **detected / not found** badge for each, so you can see whether the CLI is present.
-2. Set the **CLI command** (default `claude` / `codex`) and the **model per
+1. **Written by** — nobody, `Claude Code`, or `ChatGPT Codex`. The panel shows whether
+   its CLI is installed and signed in.
+2. Set the **Command** (default `claude` / `codex`) and the **model per
    complexity** (simple / moderate / complex — RedSim picks the tier from each
    scenario's `complexity`). For Codex, leave models blank to use its default.
-3. Tick **Run narrative by default** if you want every fire to include it (otherwise
-   use the per-run **Explain** toggle on the Simulate tab).
-4. **Save & apply.** It writes to the appliance's `.env` **and** applies immediately —
-   no restart. The next fire with Explain uses the new backend.
+3. Tick **Write one for every run** if you want it always (otherwise tick
+   **Write an AI explanation** on the Scenarios page).
+4. **Save.** It writes to the appliance's `.env` **and** applies immediately —
+   no restart. The next run with an explanation uses the new backend.
 
-### Two sign-in methods (both in the Settings tab)
+### Two sign-in methods (both on the System page)
 
-Each backend has a **Sign-in method** selector:
+Each backend has a **Sign in with** selector:
 
 - **API key** — paste an Anthropic (`ANTHROPIC_API_KEY`) or OpenAI (`OPENAI_API_KEY`)
   key and Save. Fully configured from the GUI, no console step. The key is stored
-  write-only (shows as `********`, never echoed back). **Disconnect / Log out**
+  write-only (shows as `********`, never echoed back). **Sign out**
   clears it. Use this for one-field setup or for whoever runs the tool with an API key.
 - **Subscription** — runs under your Claude Pro/Max or ChatGPT Plus/Pro sign-in with
   **no API key**. Two ways to complete the one-time login:
   1. **Import login session from the GUI (no console).** On any computer that has a
      browser, run `claude login` / `codex login`, then copy the contents of
      `~/.claude/.credentials.json` (Claude) or `~/.codex/auth.json` (Codex) and paste
-     it into **Settings → that backend → Import login session**. RedSim writes it onto
-     the appliance and the badge flips to **logged in**. This is the reliable headless
+     it into **System → AI write-up → Import a sign-in from another computer**. RedSim writes
+     it onto the appliance and the panel shows **Signed in**. This is the reliable headless
      route (Codex especially, since its login uses a localhost callback).
   2. **Console login on the appliance.** GNS3 console → login `redsim`/`vanguard`:
      ```bash
      claude login     # Claude Code backend  (Pro/Max)
      codex  login     # ChatGPT Codex backend (Plus/Pro)
      ```
-  Either way the GUI shows live status (**logged in** / **detected · not logged in** /
-  **not found**) and a **Disconnect / Log out** button that removes the session.
+  Either way the panel shows **Signed in**, **Installed, not signed in** or
+  **Not installed**, and has a **Sign out** button that removes the session.
 
-If a backend shows **not found**, its CLI isn't installed on the appliance — install
+If a backend shows **Not installed**, its CLI isn't installed on the appliance — install
 it (`npm i -g @anthropic-ai/claude-code`, or OpenAI's `codex` per their docs) or point
-the **CLI command** field at its full path.
+the **Command** field at its full path.
 
 ### Or configure it from the CLI / .env
 
@@ -318,7 +380,7 @@ narrative for a single invocation.
 
 ## Guardrails (loop breaker + AI budget)
 
-Two safety nets, editable under **Settings → Guardrails** (or `.env`):
+Two safety nets, editable under **System → Guardrails** (or `.env`):
 
 - **Loop circuit breaker** (`REDSIM_LOOP_THRESHOLD`, default 3): each scenario attempt is hashed
   (generator + technique + target + params). If the same action repeats with no new detection,
@@ -354,12 +416,12 @@ By default a sealed lab **skips** it ("public target refused"). To enable it
 allowlist — everything else stays sealed:
 
 ```
-REDSIM_CANARY_EGRESS_HOSTS=google.com    # in Settings or .env, then restart
+REDSIM_CANARY_EGRESS_HOSTS=google.com    # or on the Lab page; in .env, then restart
 ```
 
 (The broad knobs `egress_mode != sealed` + `REDSIM_ALLOW_PUBLIC_TARGETS=1` also
 work, but they unseal egress for every scenario — prefer the allowlist.)
-Fire it from the Coverage tab (`▶ Fire` on *Cryptocurrency Mining*) or:
+Fire it from the Coverage page (select *Cryptocurrency Mining*) or:
 
 ```
 python3 cli.py run --scenario trigger-crypto-mining
@@ -369,13 +431,13 @@ Ready whenever `curl` is present, so it needs none of the heavier generators.
 
 ## Generator availability: "optional" vs "unavailable"
 
-In **Stats → Agent status**, a generator shows one of three states:
+In **System → Generators**, a generator shows one of three states:
 
-- **READY** — its tool is present and usable.
-- **optional** — it is an optional integration that is simply not configured yet
+- **Ready** — its tool is present and usable.
+- **Optional, not set up** — it is an optional integration that is simply not configured yet
   (e.g. `atomic`, which needs `REDSIM_ATOMIC_RUNNER` pointing at a Windows/AD
-  runner). This is expected, not an error; hover the badge for the reason.
-- **unavailable** — a required tool is missing. Hover for what to install.
+  runner). This is expected, not an error; the row says why.
+- **Missing** — a required tool is missing. The row says which.
 
 ## Per-scenario controlled egress (override sealed mode)
 
@@ -383,7 +445,7 @@ Sealed mode refuses any internet-bound scenario (flightsim, a public canary, an
 external_tool hitting a public host). To run **one** scenario against the internet
 in a controlled way, without unsealing the whole lab, enable its `allow_egress`:
 
-- **GUI:** Simulate tab → tick **"Allow controlled egress for the next fire"**, then fire.
+- **GUI:** Scenarios → tick **Open internet egress for this run**, then fire.
 - **Per-scenario (static):** add `allow_egress: true` to the scenario YAML.
 
 Either way, only that run bypasses sealed mode; every other scenario stays sealed.

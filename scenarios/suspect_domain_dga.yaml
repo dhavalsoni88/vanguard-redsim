@@ -2,12 +2,12 @@ id: suspect-domain-dga
 name: Suspect Domain Activity (DGA)
 technique: T1568
 generator: flightsim
-target: 192.168.20.9
+target: "{traffic_sink}"
 description: DGA-style domain lookups via flightsim to exercise the suspect-domain detection.
 params:
   module: dga
   fast: true
-  extra: ["--sink", "192.168.20.9"]
+  extra: ["--sink", "{traffic_sink}"]
   max_seconds: 120
 expected_detections: [Suspect Domain Activity]
 dwell_seconds: 90

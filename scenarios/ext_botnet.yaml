@@ -3,12 +3,12 @@ id: ext-botnet
 name: Botnet activity (flightsim spambot)
 technique: T1110
 generator: flightsim
-target: 192.168.20.9
+target: "{traffic_sink}"
 description: Spambot/botnet beaconing for the Botnet Activity detection.
 params:
   module: spambot
   fast: true
-  extra: ["--sink", "192.168.20.9"]
+  extra: ["--sink", "{traffic_sink}"]
   max_seconds: 180
 expected_detections: ["Botnet Activity"]
 dwell_seconds: 90

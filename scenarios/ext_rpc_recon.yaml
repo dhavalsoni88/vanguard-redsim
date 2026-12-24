@@ -3,7 +3,7 @@ id: ext-rpc-recon
 name: RPC recon (nmap msrpc)
 technique: T1082
 generator: nmap
-target: 192.168.20.30
+target: "{windows_server}"
 description: nmap msrpc enumeration for the RPC Recon detection.
 params:
   profile: rpc_recon

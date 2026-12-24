@@ -4,10 +4,10 @@ id: ext-smb-account-scan
 name: SMB account scan (NetExec)
 technique: T1087
 generator: external_tool
-target: 192.168.20.30
+target: "{windows_server}"
 description: NetExec SMB user enumeration.
 params:
-  command: "nxc smb {target} -u admin -p Lab123! --users"
+  command: "nxc smb {target} -u {user} -p {password} --users"
   label: netexec
   max_seconds: 150
 expected_detections: ["SMB Account Scan"]

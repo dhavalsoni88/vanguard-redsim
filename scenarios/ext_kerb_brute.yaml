@@ -4,10 +4,10 @@ id: ext-kerb-brute
 name: Kerberos brute-sweep (kerbrute spray)
 technique: T1110
 generator: external_tool
-target: 192.168.20.30
+target: "{windows_server}"
 description: kerbrute password spray.
 params:
-  command: "kerbrute passwordspray -d lab.local --dc {target} users.txt Lab123!"
+  command: "kerbrute passwordspray -d {domain} --dc {target} users.txt {password}"
   label: kerbrute
   max_seconds: 150
 expected_detections: ["Kerberos Brute-Sweep"]
