@@ -20,16 +20,17 @@ import ipaddress
 import os
 import shutil
 import subprocess
+import threading
 import time
 import traceback
 import uuid
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
-from fastapi import FastAPI, File, UploadFile, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, File, Request, UploadFile, WebSocket
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -41,16 +42,19 @@ from harness.store import RunStore
 from harness.inventory import LabInventory
 from harness.generators import build_registry
 from harness.models import RunScoreCard, Scenario
+from web import auth
 
 BASE = Path(__file__).resolve().parent
 SCEN_DIR = BASE.parent / "scenarios"
 
 app = FastAPI(title="Vanguard-RedSim Console")
+app.add_middleware(auth.RequireSignIn)
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 
 # One worker = a queue. Two runs at once would credit each other's detections.
 _runner = ThreadPoolExecutor(max_workers=1, thread_name_prefix="redsim-run")
 _active: Dict[str, dict] = {}  # queued and running runs, oldest first
+_jobs: Dict[str, Tuple[threading.Event, Future]] = {}  # how to stop each of them
 _HISTORY_DAYS = 30
 
 _loop: Optional[asyncio.AbstractEventLoop] = None
@@ -94,10 +98,57 @@ async def _startup() -> None:
     _loop = asyncio.get_running_loop()
 
 
+@app.on_event("shutdown")
+async def _shutdown() -> None:
+    # Tools run in their own session, so they would outlive the console: stop them and see it done.
+    jobs = [asyncio.wrap_future(job) for _, job in _jobs.values()]
+    _stop_runs(list(_active))
+    if jobs:
+        await asyncio.wait(jobs, timeout=5)
+
+
 # ----------------------------- REST -----------------------------
 @app.get("/", response_class=HTMLResponse)
 async def index() -> str:
     return (BASE / "templates" / "index.html").read_text(encoding="utf-8")
+
+
+class PasswordReq(BaseModel):
+    password: str
+    current: str = ""
+
+
+def _client(request: Request) -> str:
+    return request.client.host if request.client else ""
+
+
+@app.get("/api/session")
+async def api_session(request: Request) -> dict:
+    return {"signed_in": auth.signed_in(request), "first_visit": not auth.is_set()}
+
+
+@app.post("/api/session")
+async def api_sign_in(req: PasswordReq, request: Request) -> JSONResponse:
+    problem = auth.check(req.password, _client(request))
+    return JSONResponse({"error": problem}, status_code=403) if problem else auth.open_session(request)
+
+
+@app.delete("/api/session")
+async def api_sign_out(request: Request) -> JSONResponse:
+    return auth.close_session(request)
+
+
+@app.post("/api/password")
+async def api_password(req: PasswordReq, request: Request) -> JSONResponse:
+    """Choose the password on the first visit; after that the current one is needed."""
+    problem = auth.check(req.current, _client(request)) if auth.is_set() else ""
+    if problem:
+        return JSONResponse({"error": problem}, status_code=403)
+    try:
+        auth.set_password(req.password)
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    return auth.open_session(request)
 
 
 def _generators(s) -> dict:
@@ -588,12 +639,38 @@ def _enqueue(scenarios: List[Scenario], dwell: Optional[int], explain: Optional[
                        "dwell": next(d for d in (dwell, s.dwell_seconds, default) if d is not None)}
                       for s in scenarios],
     })
-    _runner.submit(_launch, run_id, scenarios, dwell, explain)
+    stop = threading.Event()
+    _jobs[run_id] = (stop, _runner.submit(_launch, run_id, scenarios, dwell, explain, stop))
     return run_id
 
 
+class StopReq(BaseModel):
+    run_id: Optional[str] = None  # none = everything
+
+
+@app.post("/api/stop")
+async def api_stop(req: StopReq) -> dict:
+    return {"stopped": _stop_runs([req.run_id] if req.run_id else list(_active))}
+
+
+def _stop_runs(ids: List[str]) -> List[str]:
+    stopped = []
+    for run_id in reversed(ids):  # queued ones first, so none starts while we get to it
+        run, (stop, job) = _active.get(run_id), _jobs.get(run_id, (None, None))
+        if not run or not stop:
+            continue  # it finished on its own
+        stop.set()
+        run["stopping"] = True
+        if job.cancel():  # still queued: nothing was sent, nothing to save
+            _active.pop(run_id, None)
+            _jobs.pop(run_id, None)
+            bc.publish(run_id, {"type": "done", "run_id": run_id, "error": "", "scorecard": None})
+        stopped.append(run_id)
+    return stopped
+
+
 def _launch(run_id: str, scenarios: List[Scenario], dwell: Optional[int],
-            explain: Optional[bool] = None) -> None:
+            explain: Optional[bool], stop: threading.Event) -> None:
     settings = get_settings()
     store = RunStore(settings.resolved_data_dir())
 
@@ -607,8 +684,10 @@ def _launch(run_id: str, scenarios: List[Scenario], dwell: Optional[int],
     error = ""
     _active[run_id]["running"] = True
     try:
-        orch = Orchestrator(settings, store=store, event_sink=sink)
+        orch = Orchestrator(settings, store=store, event_sink=sink, stop=stop)
         for sc in scenarios:
+            if stop.is_set():
+                break
             res = orch.run_scenario(sc, run_id=run_id, dwell_override=dwell, explain=explain)
             card.results.append(res)
             _active[run_id]["done"] += 1
@@ -618,9 +697,11 @@ def _launch(run_id: str, scenarios: List[Scenario], dwell: Optional[int],
         traceback.print_exc()
         error = f"{type(e).__name__}: {e}"
     try:
-        store.save_scorecard(card.to_dict())
+        if card.results:
+            store.save_scorecard(card.to_dict())
     finally:
         _active.pop(run_id, None)
+        _jobs.pop(run_id, None)
         bc.publish_threadsafe(run_id, {"type": "done", "run_id": run_id, "error": error,
                                        "scorecard": card.to_dict()})
 
@@ -717,13 +798,17 @@ async def api_stats() -> dict:
 async def ws_runs(ws: WebSocket, run_id: str) -> None:
     await ws.accept()
     q = bc.register(run_id)
-    try:
+
+    async def send_frames() -> None:
         while True:
-            frame = await q.get()
-            await ws.send_json(frame)
-    except WebSocketDisconnect:
-        pass
-    except Exception:  # pragma: no cover
-        pass
+            await ws.send_json(await q.get())
+
+    sender = asyncio.create_task(send_frames())
+    try:
+        # Listen for the goodbye: without it one open run page keeps the console from shutting down.
+        while (await ws.receive())["type"] != "websocket.disconnect":
+            pass
     finally:
+        sender.cancel()
+        await asyncio.gather(sender, return_exceptions=True)
         bc.unregister(run_id, q)

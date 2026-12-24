@@ -240,6 +240,46 @@ produces the re-originated `.pcap` for you to replay later.
 python cli.py serve            # then open http://<host>:8077
 ```
 
+### Sign-in
+
+The first visit asks you to choose the console password. Do that right after installing:
+until then, whoever opens the page first chooses it. Or set it on the box beforehand:
+
+```bash
+python cli.py password         # set or reset it; signs every browser out
+```
+
+Run it from the install folder, so it reads the same `.env` as the service. On a host set up
+with `install.sh`:
+
+```bash
+cd /opt/vanguard-redsim && sudo .venv/bin/python cli.py password
+```
+
+There is one shared password for everybody. A sign-in lasts 12 hours, or until the console
+restarts. Five wrong tries block that address for a minute. The console speaks plain HTTP, so the
+password crosses the lab network unencrypted: use one you use nowhere else, or put an HTTPS proxy
+in front.
+
+Scripts that call the API sign in first and keep the cookie:
+
+```bash
+curl -c jar -H 'Content-Type: application/json' -d '{"password":"..."}' http://<host>:8077/api/session
+```
+
+```bash
+curl -b jar http://<host>:8077/api/runs
+```
+
+### Stopping
+
+**Stop everything** is in the sidebar whenever something runs, and each run has its own
+**Stop this run**. It kills the attack tool and whatever that started, ends the wait, and clears the
+queue. The attack it interrupted is marked `STOPPED` and never counts as a miss. Traffic already
+sent, and anything a tool already changed on a target, stays as it is.
+
+### Pages
+
 The sidebar has two groups.
 
 **Test**
@@ -260,7 +300,7 @@ The sidebar has two groups.
 
 - **Sensor**: address and credentials of the NDR, or mock data for a demo.
 - **System**: which generators are installed, the lab limits in force, the AI write-up
-  (see below), and guardrails.
+  (see below), guardrails, and the console password.
 
 Runs go one at a time, and a second one waits in a queue, so one run never takes credit
 for another's detections. The page needs no internet: fonts and styles come from the appliance.

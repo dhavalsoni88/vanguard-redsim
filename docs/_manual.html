@@ -247,6 +247,9 @@ button opens the web console directly; it is also reachable from other nodes at 
 <tr><td><strong>Sensor</strong></td><td>Address and credentials of the NDR, or mock data for a demo.</td></tr>
 <tr><td><strong>System</strong></td><td>Installed generators, lab limits in force, AI write-up, guardrails. Saves to <span class="mono">.env</span> and applies with no restart.</td></tr>
 </table>
+<p>The first visit asks you to choose the console password; reset it on the box with
+<span class="mono">python cli.py password</span>. <strong>Stop everything</strong> in the sidebar kills the running
+attack tool, ends the wait and clears the queue; the interrupted attack is marked STOPPED, never a miss.</p>
 <p>A run streams live on a timeline: a red bar when the attack is sent, a blue dot when the sensor saw it.
 Runs go one at a time; a second one waits in a queue. A late-joining browser replays the run history.</p>
 
@@ -293,7 +296,7 @@ python cli.py serve --host 0.0.0.0 --port 8077            # web console</code></
 <table>
 <tr><th>Field</th><th>Meaning</th></tr>
 <tr><td>Fire status</td><td>FIRED (traffic emitted) · SIMULATED (dry-run / tool missing) · SKIPPED (allowlist/egress) · ERROR.</td></tr>
-<tr><td>Outcome</td><td>HIT (all expected detections seen) · PARTIAL · MISS (sent, not seen) · NOT_FIRED (refused, tool missing or failed) · UNSCORED (no sensor, sensor unreachable, or nothing expected).</td></tr>
+<tr><td>Outcome</td><td>HIT (all expected detections seen) · PARTIAL · MISS (sent, not seen) · NOT_FIRED (refused, tool missing or failed) · UNSCORED (no sensor, sensor unreachable, or nothing expected) · STOPPED (the operator ended the run during it).</td></tr>
 <tr><td>Detection latency</td><td>Seconds from fire start to the first matching detection — your NDR's time-to-detect.</td></tr>
 <tr><td>Observed detections</td><td>The actual NDR detection types raised in the window.</td></tr>
 <tr><td>Analysis &amp; Mitigation</td><td>How the target was exposed (root cause) + framework-mapped hardening (ATT&amp;CK, D3FEND, NIST CSF, CIS). Claude adds a narrative when <span class="mono">--explain</span> is on.</td></tr>
@@ -405,6 +408,9 @@ journalctl -u vanguard-redsim -f
 <tr><td><span class="mono">/api/run_custom</span></td><td>POST</td><td>Ad-hoc run (used by the Captures page).</td></tr>
 <tr><td><span class="mono">/api/upload_pcap</span></td><td>POST</td><td>Upload a capture (multipart).</td></tr>
 <tr><td><span class="mono">/api/runs</span>, <span class="mono">/api/runs/{id}</span></td><td>GET</td><td>Run history / one scorecard with its events.</td></tr>
+<tr><td><span class="mono">/api/session</span></td><td>GET, POST, DELETE</td><td>Signed in or not; sign in with the password; sign out. Every other endpoint needs the cookie this sets.</td></tr>
+<tr><td><span class="mono">/api/password</span></td><td>POST</td><td>Choose the password on the first visit, or change it.</td></tr>
+<tr><td><span class="mono">/api/stop</span></td><td>POST</td><td>Stop one run (<span class="mono">run_id</span>) or, without it, everything.</td></tr>
 <tr><td><span class="mono">/api/active</span></td><td>GET</td><td>Queued and running runs.</td></tr>
 <tr><td><span class="mono">/ws/runs/{run_id}</span></td><td>WS</td><td>Live run event stream (with history replay).</td></tr>
 </table>

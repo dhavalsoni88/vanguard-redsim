@@ -13,6 +13,7 @@ same way.
 """
 from __future__ import annotations
 
+import threading
 import time
 import uuid
 from typing import Callable, Dict, List, Optional
@@ -23,7 +24,7 @@ from .generators import build_registry
 from .inventory import LabInventory
 from .llm_backend import build_backend
 from .guardrails import Guardrails, GuardedBackend
-from .models import FireStatus, RunScoreCard, Scenario, ScenarioResult
+from .models import FireStatus, RunScoreCard, Scenario, ScenarioOutcome, ScenarioResult
 from .scoring import score_scenario
 from .store import RunStore
 
@@ -33,13 +34,17 @@ EventSink = Callable[[str, str, str, str], None]  # run_id, scenario_id, stage, 
 
 class Orchestrator:
     def __init__(self, settings, store: Optional[RunStore] = None,
-                 event_sink: Optional[EventSink] = None) -> None:
+                 event_sink: Optional[EventSink] = None,
+                 stop: Optional[threading.Event] = None) -> None:
         self.s = settings
+        self.stop = stop or threading.Event()
         self.inventory = LabInventory(
             settings.scopes_list, settings.egress_mode,
             getattr(settings, "allow_public_targets", False),
         )
         self.generators = build_registry(settings, self.inventory)
+        for gen in self.generators.values():
+            gen.stop = self.stop
         self.collector = NDRCollector(settings)
         self.backend = build_backend(settings)
         self.guard = Guardrails(settings)
@@ -102,6 +107,7 @@ class Orchestrator:
 
         # EXECUTE - dwell + collect
         detections = []
+        stopped = False
         self.collector.last_error = ""
         if fire.status == FireStatus.SIMULATED and not self.s.ndr_mock:
             # Nothing was sent: waiting is pointless, and any detection is someone else's.
@@ -116,7 +122,10 @@ class Orchestrator:
             self._emit(run_id, scenario.id, "EXECUTE", f"dwell {dwell}s then collect")
             self._dwell(dwell)
             window_end = time.time()
-            if self.collector.configured():
+            stopped = self.stop.is_set()
+            if stopped:
+                self._emit(run_id, scenario.id, "EXECUTE", "stopped by the operator, not scored")
+            elif self.collector.configured():
                 detections = self.collector.collect(
                     src_ip="", dst_ip=attacker_ip,
                     window_start=fire.started_at, window_end=window_end,
@@ -133,13 +142,16 @@ class Orchestrator:
         # SCORE — a sensor we could not ask did not miss anything
         sensor_error = self.collector.last_error
         result = score_scenario(scenario, fire, detections,
-                                self.collector.configured() and not sensor_error)
-        if sensor_error:
+                                self.collector.configured() and not sensor_error and not stopped)
+        if stopped:
+            result.outcome = ScenarioOutcome.STOPPED
+            result.notes = "Stopped before the sensor had its full time to answer"
+        elif sensor_error:
             result.notes = f"The sensor could not be queried: {sensor_error}"
 
         # ANALYZE — how it was exploited + mitigations (deterministic KB,
         # optionally enriched by Claude on a complexity-chosen model tier)
-        use_llm = explain and self.backend.name != "none"
+        use_llm = explain and self.backend.name != "none" and not self.stop.is_set()
         if use_llm:
             self._emit(run_id, scenario.id, "ANALYZE",
                        f"reasoning via {self.backend.name} "
@@ -155,7 +167,8 @@ class Orchestrator:
                        f"narrative unavailable: {result.analysis['narrative_detail']}; "
                        f"deterministic analysis retained")
 
-        self.guard.record(run_id, scenario, list(result.observed_types or []))
+        if not stopped:
+            self.guard.record(run_id, scenario, list(result.observed_types or []))
 
         # LOG
         self._emit(run_id, scenario.id, "LOG",
@@ -178,7 +191,7 @@ class Orchestrator:
 
     # dwell is injectable so tests run instantly
     def _dwell(self, seconds: int) -> None:
-        time.sleep(max(0, seconds))
+        self.stop.wait(max(0, seconds))
 
     def _log_result(self, run_id: str, result: ScenarioResult) -> None:
         if self.store:

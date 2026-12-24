@@ -86,6 +86,7 @@ input[type=checkbox]{width:16px;height:16px;margin:2px 0 0;accent-color:var(--t1
 .stack{display:flex;flex-direction:column;gap:16px}.stack>.btn{align-self:flex-start}
 hr{width:100%;border:0;border-top:1px solid var(--line);margin:0}
 .empty{padding:48px 24px;display:flex;flex-direction:column;align-items:flex-start;gap:16px}
+.gate{width:360px;max-width:calc(100% - 32px);margin:auto;display:flex;flex-direction:column;gap:24px}.gate .brand{padding:0}
 /* scenarios */
 .pick{display:grid;grid-template-columns:16px minmax(0,1fr) 88px 96px;gap:12px;align-items:center;min-height:48px;border-top:1px solid var(--line);cursor:pointer}
 .pick input{margin:0}.pick>:nth-child(2){min-width:0}
@@ -118,13 +119,14 @@ hr{width:100%;border:0;border-top:1px solid var(--line);margin:0}
 .lanes>div{position:relative;min-width:720px}
 .lane,.ticks{display:grid;grid-template-columns:232px minmax(0,1fr);width:100%}
 .ticks{height:32px;font:400 12px/32px var(--mono);color:var(--t3);position:sticky;top:0;background:var(--bg);z-index:2}
+.ticks>div,.track{margin-right:160px} /* room for the result, which always follows the bar */
 .ticks>div{position:relative}.ticks div span{position:absolute;padding-left:4px}
 .lane{height:40px;padding:0;border:0;border-top:1px solid var(--line);background:transparent;text-align:left;cursor:pointer}
 .lane:hover{background:var(--card)}.lane[aria-pressed=true]{background:var(--raised)}
 .lane:focus-visible{outline-offset:-2px}
 .lane>:first-child{padding:0 12px 0 32px;line-height:40px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lane.later>:first-child{color:var(--t3)}
-.track{position:relative;overflow:hidden;display:block}
+.track{position:relative;display:block}
 .track *{position:absolute;display:block;top:10px;height:20px;border-radius:4px}
 .track .g{top:0;height:40px;width:1px;border-radius:0;background:var(--line)}
 .track .wait{background:rgba(237,237,237,.07);border:1px solid var(--line)}
@@ -169,6 +171,7 @@ hr{width:100%;border:0;border-top:1px solid var(--line);margin:0}
   </div>
   <div class="group" id="active"></div>
   <dl class="status" id="status"></dl>
+  <button class="btn sm" id="signout">Sign out</button>
 </nav>
 <main id="view"></main>
 </div>
@@ -192,8 +195,10 @@ async function api(path, body) {
   const opt = body instanceof FormData ? {method: "POST", body}
     : body ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : {};
   const r = await fetch(path, opt);
-  if (!r.ok) throw new Error(`The console answered ${r.status} for ${path}`);
-  return r.json();
+  if (r.status === 401) location.reload(); // the session ended: the reload lands on the sign-in form
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || `The console answered ${r.status} for ${path}`);
+  return data;
 }
 const post = async (path, body) => { const r = await api(path, body); if (r.error) throw new Error(r.error); return r; };
 
@@ -204,9 +209,11 @@ function verdict(r) { // [short text, class]
   if (r.outcome === "HIT") return [lat == null ? "Seen" : `Seen in ${secs(lat)}`, "good"];
   if (r.outcome === "PARTIAL") return [`Partly seen in ${secs(lat)}`, "good"];
   if (isScored(r)) return ["Not seen", "bad"];
+  if (r.outcome === "STOPPED") return ["Stopped", "dim"];
   if (r.fire.status !== "FIRED") return [r.fire.status === "ERROR" ? "Tool failed" : "Did not fire", "dim"];
   return ["Not scored", "dim"];
 }
+const didNotFire = r => r.fire.status !== "FIRED" && r.outcome !== "STOPPED" && !isScored(r);
 const reason = r => r.fire.reason || r.notes || r.fire.detail || "";
 function gap(lat, seen, max) {
   const p = `${Math.min(100, 100 * (lat || 0) / max).toFixed(1)}%`;
@@ -236,11 +243,12 @@ async function loadActive() {
   try {
     const {active} = await api("/api/active");
     $("#active").innerHTML = active.length ? "<span>In progress</span>" + active.map(a =>
-      `<a href="#/runs/${esc(a.run_id)}">${esc(a.label)}<span class="note" style="margin-left:auto;white-space:nowrap">${a.running ? `${a.done} of ${a.total}` : "Queued"}</span></a>`).join("") : "";
+      `<a href="#/runs/${esc(a.run_id)}">${esc(a.label)}<span class="note" style="margin-left:auto;white-space:nowrap">${a.stopping ? "Stopping" : a.running ? `${a.done} of ${a.total}` : "Queued"}</span></a>`).join("") + '<button class="btn sm" style="margin-top:8px">Stop everything</button>' : "";
+    guard($("#active button"), () => stopRuns());
     markNav();
   } catch (e) { /* the page itself reports a lost connection */ }
 }
-setInterval(loadActive, 5000);
+async function stopRuns(run_id) { await post("/api/stop", {run_id}); await loadActive(); setTimeout(loadActive, 1000); }
 function markNav() {
   const here = location.hash || "#/overview";
   $$(".side a").forEach(a => { const h = a.getAttribute("href");
@@ -267,7 +275,6 @@ async function route() {
   }
   scrollTo(0, 0);
 }
-addEventListener("hashchange", route);
 // One place for "do this, and say so if it fails".
 const guard = (btn, fn) => btn && (btn.onclick = async () => { btn.disabled = true; try { await fn(); } catch (e) { toast(e.message); } btn.disabled = false; });
 
@@ -298,7 +305,7 @@ pages.overview = async () => {
       add(`${r.scenario_name} went unseen`, before ? `It was seen in ${secs(before.latency_s)} on ${day(before.ts)}` : "The attack was sent and no expected detection came back",
         real(r) ? `<button class="btn sm" data-fire="${esc(r.scenario_id)}">Fire it again</button>` : `<a class="btn sm" href="#/runs/${esc(last.run_id)}">Open the run</a>`);
     }
-    const idle = res.filter(r => r.fire.status !== "FIRED" && !isScored(r));
+    const idle = res.filter(didNotFire);
     const sealed = idle.filter(r => real(r) && r.fire.reason.includes("egress"));
     if (sealed.length) add(`${plural(sealed.length, "attack")} did not fire because the lab is sealed`, "Opening egress applies to this one run. The lab firewall must allow it too",
       `<button class="btn sm" data-egress="${esc(sealed.map(r => r.scenario_id).join(","))}">Fire with egress</button>`);
@@ -314,7 +321,7 @@ pages.overview = async () => {
       <div class="cols"><section class="card" style="flex:2.2 1 480px"><div class="top"><h2>Last run, attack by attack</h2><span class="row"><span class="key"><i></i>Attack fired</span><span class="key"><i class="see"></i>Sensor saw it</span></span></div>
         ${rows ? rows + `<div class="gaprow"><span></span><span class="axis"><span>Fired</span><span>${secs(max / 2)}</span><span>${secs(max)}</span></span><span></span></div>` : '<p class="note">Nothing in this run could be scored.</p>'}
         <p style="margin-top:12px"><a href="#/runs/${esc(last.run_id)}">Open the run</a>${scored.length > 12 ? `<span class="note"> for the other ${scored.length - 12}</span>` : ""}</p></section>
-      <section class="card" style="flex:1 1 280px"><h2>Needs a decision</h2>${todo.length ? `<ul class="todo" style="margin-top:16px">${todo.join("")}</ul>` : '<p class="note" style="margin-top:8px">Nothing. Every attack in the last run was sent and seen.</p>'}</section></div>
+      <section class="card" style="flex:1 1 280px"><h2>Needs a decision</h2>${todo.length ? `<ul class="todo" style="margin-top:16px">${todo.join("")}</ul>` : `<p class="note" style="margin-top:8px">${res.some(r => r.outcome === "STOPPED") ? "Nothing, but the last run was stopped early." : "Nothing. Every attack in the last run was sent and seen."}</p>`}</section></div>
       <section class="card"><div class="top"><h2>Recent runs</h2><a class="note" href="#/runs">All runs</a></div>${runTable(runs.slice(0, 5))}</section>`;
     $$("[data-fire]", v).forEach(b => guard(b, () => fire([b.dataset.fire])));
     $$("[data-egress]", v).forEach(b => guard(b, () => fire(b.dataset.egress.split(","), {allow_egress: true})));
@@ -332,9 +339,9 @@ pages.runs = async id => {
 };
 
 async function runPage(id) {
-  const active = (await api("/api/active")).active.some(a => a.run_id === id); // first: a run leaves this list only once it is saved
+  const active = (await api("/api/active")).active.find(a => a.run_id === id); // first: a run leaves this list only once it is saved
   const saved = active ? {} : await post(`/api/runs/${encodeURIComponent(id)}`), known = !active;
-  const run = {jobs: [], done: known, error: "", waiting: 10};
+  const run = {jobs: [], done: known, error: "", waiting: 10, stopping: active?.stopping};
   const job = sid => run.jobs.find(j => j.id === sid);
   const apply = f => {
     if (f.type === "start") run.jobs = f.scenarios.map(s => ({...s, events: []}));
@@ -360,7 +367,7 @@ async function runPage(id) {
       j.later = !j.events.length;
       j.fired = f?.started_at ?? ex[0]?.ts ?? j.start;
       j.sent = f?.ended_at ?? ex[1]?.ts ?? (j.live ? now() : j.fired);
-      j.end = j.result ? Math.max(j.events.at(-1)?.ts ?? 0, j.sent) : Math.max(j.sent + j.dwell, j.later ? j.start + run.waiting + j.dwell : 0);
+      j.end = j.later && run.done ? j.start : j.result ? Math.max(j.events.at(-1)?.ts ?? 0, j.sent) : Math.max(j.sent + j.dwell, j.later ? j.start + run.waiting + j.dwell : 0);
       j.listening = j.live && ex.length > 1;
       j.seenAt = j.result && isScored(j.result) && j.result.detection_latency_s != null ? j.fired + j.result.detection_latency_s : null;
       cursor = j.end; end = Math.max(end, j.end, j.seenAt ?? 0);
@@ -374,7 +381,7 @@ async function runPage(id) {
     const pc = ts => (100 * (ts - T.t0) / T.span).toFixed(2), w = (a, b) => (100 * Math.max(0, b - a) / T.span).toFixed(2);
     let h = "";
     for (let t = 0; t <= T.span; t += step) h += `<span class="g" style="left:${(100 * t / T.span).toFixed(2)}%"></span>`;
-    const sent = j.result ? j.result.fire.status === "FIRED" || isScored(j.result) : j.live;
+    const sent = j.result ? !didNotFire(j.result) : j.live;
     if (j.later) h += run.done ? "" : `<span class="todo" style="left:${pc(j.start)}%;width:${w(j.start, j.end)}%"></span>`;
     else {
       const till = j.live ? Math.min(now(), j.end) : j.end;
@@ -385,13 +392,11 @@ async function runPage(id) {
     }
     const [text, cls] = say(j);
     const edge = Math.max(j.end, j.seenAt ?? 0);
-    // Near the right edge there is no room after the bar, so the words go before it.
-    const at = (edge - T.t0) / T.span > .78 ? `right:calc(${(100 - pc(j.fired)).toFixed(2)}% + 8px)` : `left:calc(${pc(edge)}% + 12px)`;
-    return h + (text ? `<span class="say ${cls}" style="${at}">${text}</span>` : "");
+    return h + (text ? `<span class="say ${cls}" style="left:calc(${pc(edge)}% + 12px)">${text}</span>` : "");
   }
   function say(j) {
     if (j.result) return verdict(j.result);
-    if (j.later) return ["", ""];
+    if (j.later) return [run.done ? "Not sent" : "", "dim"];
     if (run.done) return ["Stopped", "bad"];
     return [j.listening ? `Listening, ${secs(Math.max(0, j.end - now()))} left` : "Firing", ""];
   }
@@ -406,7 +411,8 @@ async function runPage(id) {
       step = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600].find(s => T.span / s <= 9) || 7200;
       const ok = run.jobs.filter(j => j.result), scored = ok.filter(j => isScored(j.result));
       const hit = scored.filter(j => j.result.outcome === "HIT").length, miss = scored.filter(j => j.result.outcome === "MISS");
-      const idle = ok.filter(j => j.result.fire.status !== "FIRED" && !isScored(j.result)).length;
+      const idle = ok.filter(j => didNotFire(j.result)).length;
+      const unsent = run.done ? run.jobs.length - ok.length : 0;
       const label = run.jobs.length === 1 ? run.jobs[0].name : plural(run.jobs.length, "attack");
       const live = run.jobs.findIndex(j => j.live), started = run.jobs.some(j => j.events.length);
       $("h1", v).textContent = run.done || !started ? label : `${label}, ${live < 0 ? ok.length : live + 1} of ${run.jobs.length}`;
@@ -416,12 +422,16 @@ async function runPage(id) {
       if (scored.length) bits.push(`${hit} of ${scored.length} seen`);
       if (miss.length) bits.push(`${miss.length} missed`);
       if (idle) bits.push(`${idle} did not fire`);
-      if (started && !run.done) bits.push(`about ${spanText(T.t0 + T.span - now())} left`);
+      if (!run.error && (unsent || ok.some(j => j.result.outcome === "STOPPED"))) bits.push(unsent ? `stopped with ${unsent} not sent` : "stopped early");
+      if (run.stopping && !run.done) bits.push("stopping");
+      else if (started && !run.done) bits.push(`about ${spanText(T.t0 + T.span - now())} left`);
       if (run.error) bits.push(`stopped by an error: ${run.error}`);
-      $(".sub", v).textContent = bits.join(", ");
+      $(".sub", v).textContent = bits.join(", ").replace(/^./, c => c.toUpperCase());
       const again = miss.map(j => j.id).filter(i => !i.startsWith("custom-"));
-      $("#acts", v).innerHTML = run.done && again.length ? `<button class="btn pri">Fire the ${again.length === 1 ? "missed one" : `${again.length} missed`} again</button>` : "";
-      guard($("#acts button", v), () => fire(again));
+      $("#acts", v).innerHTML = run.done && again.length ? `<button class="btn pri">Fire the ${again.length === 1 ? "missed one" : `${again.length} missed`} again</button>`
+        : run.done ? "" : `<button class="btn" ${run.stopping ? "disabled" : ""}>${started ? "Stop this run" : "Take out of the queue"}</button>`;
+      if (run.done) guard($("#acts button", v), () => fire(again));
+      else $("#acts button", v).onclick = async () => { run.stopping = true; draw(); try { await stopRuns(id); } catch (e) { run.stopping = false; draw(); toast(e.message); } };
 
       const had = document.activeElement?.dataset?.job, cur = focus();
       let ticks = "";
@@ -432,7 +442,7 @@ async function runPage(id) {
       if (had) $(`[data-job="${CSS.escape(had)}"]`, lanes)?.focus({preventScroll: true});
       moveNow(); dock(cur);
     }
-    function moveNow() { const n = $("#now", v); if (n) n.style.left = `calc(232px + (100% - 232px) * ${Math.min(1, (now() - T.t0) / T.span).toFixed(4)})`; }
+    function moveNow() { const n = $("#now", v); if (n) n.style.left = `calc(232px + (100% - 392px) * ${Math.min(1, (now() - T.t0) / T.span).toFixed(4)})`; }
     const STAGE = {FRAME: "Start", ENRICH: "Check", EXECUTE: "Fire", SCORE: "Score", ANALYZE: "Explain", LOG: "Result", GUARDRAIL: "Blocked"};
     let shown = "";
     function dock(j) {
@@ -441,13 +451,14 @@ async function runPage(id) {
       shown = key;
       if (!j) { $(".dock", v).innerHTML = ""; return; }
       const r = j.result, a = r?.analysis, f = r?.fire;
-      const missed = r && isScored(r) && r.outcome === "MISS", idle = r && f.status !== "FIRED" && !isScored(r);
+      const missed = r && isScored(r) && r.outcome === "MISS", idle = r && didNotFire(r);
       const rc = /rc=(-?\d+)/.exec(f?.detail || "")?.[1];
       const title = !r ? j.name : missed ? `${j.name} was not seen` : idle ? `${j.name} did not fire` : j.name;
       const log = j.events.map(e => `<div><span class="dim">${clock(e.ts)}</span><span class="dim">${STAGE[e.stage] || esc(e.stage)}</span><span>${esc(e.message)}</span></div>`).join("");
       const found = [...new Set(r?.matched_detections?.map(d => d.detection_type))].join(", ");
       let right = "";
       if (missed) right += `<h3>Check these first</h3><ol class="fix"><li>The sensor may not receive the traffic to ${esc(f.target)}</li>${rc && rc !== "0" ? `<li>The tool ended with code ${esc(rc)}, so the attack may not have worked</li>` : ""}<li>${spanText(Math.max(0, j.end - j.sent))} may be too short a wait. Fire again and listen longer</li></ol>`;
+      if (r?.outcome === "STOPPED") right += `<h3>Not scored</h3><p class="note">${esc(r.notes)}</p>`;
       if (idle) right += `<h3>Why</h3><p class="prose">${esc(reason(r))}</p>`;
       if (a) {
         right += `<h3>How the target was exposed</h3><p class="note">${esc(a.how_exploited)}</p>`;
@@ -619,7 +630,7 @@ pages.captures = async () => {
 const field = (label, name, attr = "") => `<label class="field">${label}<input name="${name}" ${attr}></label>`;
 const check = (label, name, hint = "") => `<label class="check"><input type="checkbox" name="${name}"><span>${label}${hint ? `<br><span class="note">${hint}</span>` : ""}</span></label>`;
 function fill(form, d) { for (const e of form.elements) if (e.name in d) e.type === "checkbox" ? e.checked = !!d[e.name] : e.value = d[e.name] ?? ""; }
-function read(form) { const o = {}; for (const e of form.elements) if (e.name) { if (e.type === "checkbox") o[e.name] = e.checked; else if (e.type === "number") { if (e.value !== "") o[e.name] = parseInt(e.value); } else o[e.name] = e.value.trim(); } return o; }
+function read(form) { const o = {}; for (const e of form.elements) if (e.name) { if (e.type === "checkbox") o[e.name] = e.checked; else if (e.type === "number") { if (e.value !== "") o[e.name] = parseInt(e.value); } else o[e.name] = e.type === "password" && form.id === "pw" ? e.value : e.value.trim(); } return o; }
 function saver(form, after) { form.onsubmit = async ev => { ev.preventDefault(); const b = $("[data-save]", form); b.disabled = true;
   try { const r = await post("/api/settings", read(form)); await loadStatus(); toast(after?.(r) || "Saved"); } catch (e) { toast(e.message); } b.disabled = false; }; }
 
@@ -658,8 +669,11 @@ pages.system = async () => {
         ${pane("claude_code", "Claude", "claude", "anthropic_api_key", "", "~/.claude/.credentials.json", "claude")}${pane("codex", "Codex", "codex", "openai_api_key", "Codex default", "~/.codex/auth.json", "codex")}<hr>
         <div><h2>Guardrails</h2><p class="note" style="margin-top:4px">Stops an attack that keeps repeating without a new detection, and caps AI use per run. 0 means no limit.</p></div>${check("Use guardrails", "guardrails_enabled")}
         <div class="fields">${field("Repeats before stopping", "loop_threshold", 'type="number" min="0"')}${field("AI calls per run", "max_llm_calls", 'type="number" min="0"')}${field("AI tokens per run", "max_tokens_per_run", 'type="number" min="0"')}${field("Longest run, seconds", "run_ttl_seconds", 'type="number" min="0"')}</div>
-        <button class="btn pri" data-save>Save</button></form>`;
+        <button class="btn pri" data-save>Save</button></form>
+      <form class="card stack" id="pw"><div><h2>Console password</h2><p class="note" style="margin-top:4px">Changing it signs out every other browser.</p></div>
+        <div class="fields">${field("Current password", "current", 'type="password" autocomplete="current-password" required')}${field("New password, at least 8 characters", "password", 'type="password" autocomplete="new-password" minlength="8" required')}</div><button class="btn">Change password</button></form>`;
     const f = $("form", v); fill(f, d);
+    $("#pw", v).onsubmit = async ev => { ev.preventDefault(); const p = ev.target; try { await post("/api/password", read(p)); p.reset(); toast("Password changed"); } catch (e) { toast(e.message); } };
     const auth = {claude_code: f.claude_auth, codex: f.codex_auth};
     function toggle() { $$("[data-be]", f).forEach(p => { p.hidden = p.dataset.be !== f.llm_backend.value; $$("[data-auth]", p).forEach(e => e.hidden = e.dataset.auth !== auth[p.dataset.be].value); }); }
     function states(b) { for (const [k, r] of Object.entries(b)) { const e = $(`[data-state="${k}"]`, f); e.title = r.info || "";
@@ -673,7 +687,32 @@ pages.system = async () => {
   };
 };
 
-loadStatus().catch(() => {}).finally(() => { loadActive(); route(); });
+// ---------- sign-in ----------
+function gate(first) {
+  document.title = "Sign in · Vanguard RedSim";
+  $(".app").innerHTML = `<form class="gate"><div class="brand">${$(".brand").innerHTML}</div>
+    <div><h1>${first ? "Choose a password" : "Sign in"}</h1><p class="sub">${first ? "Anyone who has it can fire attacks at the lab" : "This console fires attacks at the lab"}</p></div>
+    <div class="stack">${field(first ? "Password, at least 8 characters" : "Password", "password", `type="password" required autofocus ${first ? 'minlength="8" autocomplete="new-password"' : 'autocomplete="current-password"'}`)}
+      ${first ? field("Password again", "again", 'type="password" autocomplete="new-password" required') : ""}<p class="bad" role="alert" hidden></p><button class="btn pri">${first ? "Save and sign in" : "Sign in"}</button></div>
+    ${first ? "" : '<p class="note">Forgotten? Run <span class="mono">python3 cli.py password</span> on the appliance.</p>'}</form>`;
+  const f = $(".gate"), bad = $("[role=alert]", f);
+  f.password.focus();
+  f.onsubmit = async ev => {
+    ev.preventDefault(); bad.hidden = true;
+    try {
+      if (first && f.password.value !== f.again.value) throw new Error("The two do not match");
+      await post(first ? "/api/password" : "/api/session", {password: f.password.value});
+      location.reload();
+    } catch (e) { bad.textContent = e.message; bad.hidden = false; }
+  };
+}
+api("/api/session").then(async s => {
+  if (!s.signed_in) return gate(s.first_visit);
+  addEventListener("hashchange", route);
+  guard($("#signout"), async () => { await fetch("/api/session", {method: "DELETE"}); location.reload(); });
+  await loadStatus().catch(() => {});
+  loadActive(); setInterval(loadActive, 5000); route();
+}).catch(e => { $("#view").textContent = e.message; });
 </script>
 </body>
 </html>

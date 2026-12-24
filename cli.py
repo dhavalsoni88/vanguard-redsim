@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import signal
 import sys
 from typing import List
 
@@ -42,6 +43,9 @@ def _glyph(o: str) -> str:
 
 
 def _orchestrator(settings):
+    # A closed terminal or a kill must unwind like Ctrl-C does, or the attack tool keeps going.
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, lambda *_: sys.exit(1))
     store = RunStore(settings.resolved_data_dir())
 
     def sink(run_id, scenario_id, stage, message):
@@ -158,6 +162,19 @@ def cmd_serve(args):
     uvicorn.run("web.server:app", host=args.host, port=args.port, log_level="info")
 
 
+def cmd_password(args):
+    """Set or reset the web console password. Signs every browser out."""
+    import getpass
+    from web import auth
+    first = getpass.getpass("New console password: ")
+    if first != getpass.getpass("Again: "):
+        sys.exit("The two did not match. Nothing was changed.")
+    try:
+        print(f"Saved to {auth.set_password(first)}")
+    except ValueError as e:
+        sys.exit(f"{e}. Nothing was changed.")
+
+
 def cmd_doctor(args):
     settings = get_settings()
     from harness.inventory import LabInventory
@@ -249,6 +266,8 @@ def main(argv: List[str] = None):
     sv.add_argument("--host", default="0.0.0.0")
     sv.add_argument("--port", type=int, default=8077)
     sv.set_defaults(func=cmd_serve)
+
+    sub.add_parser("password", help="set or reset the web console password").set_defaults(func=cmd_password)
 
     sub.add_parser("coverage").set_defaults(func=cmd_coverage)
 

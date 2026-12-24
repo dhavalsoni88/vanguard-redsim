@@ -124,8 +124,8 @@ python cli.py run ssh-bruteforce-ubuntu        # deterministic analysis only
 ```
 
 Outcomes: `HIT` (all expected detections seen), `PARTIAL`, `MISS` (sent, not seen),
-`NOT_FIRED` (refused, tool missing or failed), `UNSCORED` (no sensor, sensor unreachable,
-or no expected detections named).
+`NOT_FIRED` (refused, tool missing or failed), `UNSCORED` (no sensor, sensor unreachable, or
+no expected detections named), `STOPPED` (you ended the run during it).
 
 ## Scenarios
 

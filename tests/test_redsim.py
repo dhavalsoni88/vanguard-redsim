@@ -615,6 +615,40 @@ class TestLiveSensorErrors(unittest.TestCase):
         orch._dwell.assert_not_called()
 
 
+class TestStopKillsTool(unittest.TestCase):
+    def _gen(self):
+        import threading
+        from harness.generators.external_tool import ExternalToolGenerator
+        s = get_settings()
+        gen = ExternalToolGenerator(s, LabInventory(s.scopes_list, "sealed", False))
+        gen.stop = threading.Event()
+        return gen
+
+    def test_stop_and_timeout_kill_the_tool_and_its_children(self):
+        import tempfile, threading
+        for how in ("stop", "timeout"):
+            with self.subTest(how), tempfile.TemporaryDirectory() as d:
+                gen, beat = self._gen(), os.path.join(d, "beat")
+                if how == "stop":
+                    threading.Timer(0.6, gen.stop.set).start()
+                # the tool starts a child that keeps writing; the child has to die too
+                child = f"while :; do echo x >> {beat}; sleep 0.05; done"
+                rc, _ = gen._run(["sh", "-c", f"({child}) & wait"], timeout=30 if how == "stop" else 1)
+                self.assertEqual(rc, 130 if how == "stop" else 124)
+                time.sleep(0.2)
+                size = os.path.getsize(beat)
+                self.assertGreater(size, 0)
+                time.sleep(0.3)
+                self.assertEqual(os.path.getsize(beat), size)
+
+    def test_nothing_starts_after_stop_and_normal_output_is_kept(self):
+        gen = self._gen()
+        self.assertEqual(gen._run(["sh", "-c", "echo out; echo err >&2; exit 3"]), (3, "out\nerr\n"))
+        self.assertEqual(gen._run(["no-such-tool"])[0], 127)
+        gen.stop.set()
+        self.assertEqual(gen._run(["echo", "hi"])[0], 130)
+
+
 class TestConsole(unittest.TestCase):
     def setUp(self):
         import tempfile
@@ -622,18 +656,99 @@ class TestConsole(unittest.TestCase):
         from pathlib import Path
         from fastapi.testclient import TestClient
         from web import server
+        from web import auth
         s = copy(get_settings())
         s.dry_run, s.ndr_mock = True, True
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        for p in (mock.patch.object(server, "get_settings", return_value=s),
-                  mock.patch.object(type(s), "resolved_data_dir", lambda _self: Path(tmp.name))):
+        s.data_dir = tmp.name
+        for m in (server, auth):
+            p = mock.patch.object(m, "get_settings", return_value=s)
             p.start()
             self.addCleanup(p.stop)
-        self.server = server
+        self.addCleanup(auth._tries.clear)
+        self.server, self.auth, self.dir = server, auth, Path(tmp.name)
         self.client = TestClient(server.app)
         self.client.__enter__()
         self.addCleanup(self.client.__exit__, None, None, None)
+        self.assertEqual(self.client.post("/api/password", json={"password": "lab password"}).status_code, 200)
+
+    def _wait_idle(self):
+        end = time.time() + 20
+        while self.client.get("/api/active").json()["active"] and time.time() < end:
+            time.sleep(0.05)
+        self.server._runner.submit(lambda: None).result(5)  # the worker is really done
+
+    def test_everything_is_closed_without_sign_in(self):
+        from fastapi.testclient import TestClient
+        from starlette.websockets import WebSocketDisconnect
+        stranger = TestClient(self.server.app)
+        opened = []
+        for r in self.server.app.routes:
+            path = r.path.replace("{run_id}", "x")
+            for method in getattr(r, "methods", None) or []:
+                if stranger.request(method, path).status_code != 401:
+                    opened.append(path)
+        self.assertEqual(set(opened), {"/", "/api/session", "/api/password"})
+        with self.assertRaises(WebSocketDisconnect):
+            with stranger.websocket_connect("/ws/runs/x"):
+                pass
+        # and a stranger cannot take over a console that already has a password
+        self.assertEqual(stranger.post("/api/password", json={"password": "mine now!"}).status_code, 403)
+
+    def test_sign_in_sign_out_and_reset(self):
+        from fastapi.testclient import TestClient
+        other = TestClient(self.server.app)
+        self.assertEqual(other.post("/api/session", json={"password": "nope"}).status_code, 403)
+        r = other.post("/api/session", json={"password": "lab password"})
+        self.assertIn("httponly", r.headers["set-cookie"].lower())
+        self.assertIn("samesite=strict", r.headers["set-cookie"].lower())
+        self.assertEqual(other.get("/api/active").status_code, 200)
+        kept = other.cookies[self.auth.COOKIE]
+        other.delete("/api/session")
+        other.cookies.set(self.auth.COOKIE, kept)  # a copied cookie dies with the session
+        self.assertEqual(other.get("/api/active").status_code, 401)
+        saved = self.dir / "console_password.json"
+        self.assertNotIn("lab password", saved.read_text())
+        self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
+        self.auth.set_password("a new password")  # what `cli.py password` does
+        self.assertEqual(self.client.get("/api/active").status_code, 401)
+
+    def test_guessing_is_slowed_down(self):
+        for _ in range(self.auth.MAX_TRIES):
+            self.assertEqual(self.auth.check("guess", "10.0.0.9"), "Wrong password")
+        self.assertIn("Wait", self.auth.check("lab password", "10.0.0.9"))
+        self.assertEqual(self.auth.check("lab password", "10.0.0.10"), "")
+
+    def test_unwritable_data_dir_does_not_reopen_first_visit(self):
+        with mock.patch.object(type(self.auth.get_settings()), "resolved_data_dir",
+                               lambda _s: self.dir / "elsewhere"):
+            self.assertTrue(self.auth.is_set())
+
+    def test_shutdown_waits_until_the_attack_is_over(self):
+        import asyncio
+        rid = self.client.post("/api/run", json={"scenario_ids": ["ssh-bruteforce-ubuntu"], "dwell": 60}).json()["run_id"]
+        job = self.server._jobs[rid][1]
+        while not job.running():
+            time.sleep(0.02)
+        asyncio.run(self.server._shutdown())
+        self.assertTrue(job.done())
+
+    def test_stop_ends_the_wait_and_empties_the_queue(self):
+        body = {"scenario_ids": ["ssh-bruteforce-ubuntu", "port-scan-host"], "dwell": 60}
+        first, second = (self.client.post("/api/run", json=body).json()["run_id"] for _ in range(2))
+        end = time.time() + 5
+        while time.time() < end and not any(f.get("message", "").startswith("dwell")
+                                            for f in self.server.bc.history[first]):
+            time.sleep(0.02)
+        began = time.time()
+        self.assertEqual(set(self.client.post("/api/stop", json={}).json()["stopped"]), {first, second})
+        self._wait_idle()
+        self.assertLess(time.time() - began, 5)
+        results = self.client.get(f"/api/runs/{first}").json()["results"]
+        self.assertEqual([r["outcome"] for r in results], ["STOPPED"])
+        self.assertEqual([f["type"] for f in self.server.bc.history[second]], ["start", "done"])
+        self.assertIn("error", self.client.get(f"/api/runs/{second}").json())
 
     def test_page_loads_nothing_from_the_internet(self):
         import re
@@ -655,10 +770,7 @@ class TestConsole(unittest.TestCase):
             ids = [self.client.post("/api/run", json={"scenario_ids": ["ssh-bruteforce-ubuntu"], "dwell": 1})
                    .json()["run_id"] for _ in range(2)]
             self.assertEqual([a["run_id"] for a in self.client.get("/api/active").json()["active"]], ids)
-            end = time.time() + 20
-            while self.client.get("/api/active").json()["active"] and time.time() < end:
-                time.sleep(0.05)
-            self.server._runner.submit(lambda: None).result(5)  # the worker is really done
+            self._wait_idle()
         self.assertLessEqual(spans[0][1], spans[1][0])
         run = self.client.get(f"/api/runs/{ids[0]}").json()
         self.assertEqual(run["events"][0]["stage"], "FRAME")

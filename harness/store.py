@@ -124,7 +124,7 @@ class RunStore:
             d["scored"] = len(scored)
             d["seen"] = sum(1 for x in scored if x["outcome"] == "HIT")
             d["not_fired"] = sum(1 for x in results if x["fire"]["status"] != "FIRED"
-                                 and not is_scored(x))
+                                 and x["outcome"] != "STOPPED" and not is_scored(x))
             d["median_latency_s"] = round(statistics.median(lat), 1) if lat else None
             out.append(d)
         return out

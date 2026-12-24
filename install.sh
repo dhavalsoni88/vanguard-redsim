@@ -146,6 +146,7 @@ echo
 echo "==> DONE"
 IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
 echo "    Console: http://${IP:-<this-host>}:${PORT}"
+echo "    Open it now and choose its password: until then, whoever opens it first does."
 if [ "$DO_SERVICE" = 1 ]; then
   echo "    Manage : systemctl {status|restart|stop} vanguard-redsim"
   echo "    Logs   : journalctl -u vanguard-redsim -f"
