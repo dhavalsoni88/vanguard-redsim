@@ -2,7 +2,7 @@ id: internal-darknet-scan
 name: Internal Darknet Scan
 technique: T1018
 generator: nmap
-target: 192.168.20.0/24
+target: "{whole_subnet}"
 description: Sweep across the subnet including inactive (dark) IPs to exercise the darknet detection.
 params:
   profile: darknet

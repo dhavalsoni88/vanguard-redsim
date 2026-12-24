@@ -128,12 +128,17 @@ python cli.py serve --host 0.0.0.0 --port 8077   # web console
 
 ## 7. Configuration (`.env`)
 
-Key settings (full list in `.env.example`):
+Key settings (full list in `.env.example`). The console's **Lab**, **Sensor** and **System**
+pages write most of them for you and apply them without a restart. After editing the file by
+hand, restart the service. A variable set in the real environment, such as on a Docker node,
+wins over the file at the next start.
 
 | Variable | Purpose |
 |---|---|
 | `REDSIM_LAB_SCOPES` | CIDRs generators may fire at. **Everything else is refused.** |
 | `REDSIM_EGRESS_MODE` | `sealed` (internal only) or `controlled` (limited egress). |
+| `REDSIM_LAB_HOSTS` | Addresses of the lab machines, as `windows_server=10.1.1.30,traffic_sink=10.1.1.9`. Names left out keep their default. |
+| `REDSIM_LAB_DOMAIN` / `REDSIM_LAB_USER` / `REDSIM_LAB_PASSWORD` | The lab login attacks use on Windows and the domain. |
 | `REDSIM_DRY_RUN` | `1` = global kill switch; every generator simulates. |
 | `VECTRA_BASE_URL` + `VECTRA_API_TOKEN` (or `VECTRA_CLIENT_ID`/`SECRET`) | Turns on detection scoring. Without it, runs fire & log but are `UNSCORED`. |
 | `VECTRA_MOCK` | `1` = score against canned detections (demo/dev, no appliance). |
@@ -160,9 +165,8 @@ sudo /opt/vanguard-redsim/install_generators.sh   # appliance, after first boot
 It installs flightsim, Impacket, NetExec, kerbrute, BloodHound, plus hping3 / tor /
 sqlmap / freerdp2 / ldap-utils. Then the **Coverage** page marks every detection
 whose scenario + tool are both ready as **Ready**: select it and fire.
-The extended scenarios use example lab values (`192.168.20.x`, `lab.local/admin`,
-`Lab123!`); edit them in `scenarios/ext_*.yaml` or override destination/source per
-run. The 10 **pcap** detections need your own capture (Captures page); the 6
+The scenarios start with example lab addresses and an example login: set your own once on the
+console's **Lab** page and every scenario follows. The 10 **pcap** detections need your own capture (Captures page); the 6
 **behavioral** (Privilege-Anomaly) need a learned baseline and can't be single-shot.
 
 ## 8. Writing your own scenario
@@ -175,7 +179,7 @@ name: Human readable name
 technique: T1110.001            # ATT&CK id (drives the mitigation KB + model tier)
 generator: ssh_bruteforce       # ssh_bruteforce | flightsim | nmap | external_tool
                                 #  | pcap_reorigin | pcap_replay | atomic
-target: 192.168.20.55           # lab host or CIDR (must be in REDSIM_LAB_SCOPES)
+target: "{ubuntu_host}"         # a lab host by name, or an address or CIDR (must be in REDSIM_LAB_SCOPES)
 params: { ... }                 # generator-specific (see below)
 expected_detections: [Brute-Force]   # NDR detection names you expect to fire
 dwell_seconds: 90
@@ -183,12 +187,17 @@ complexity: simple              # simple|moderate|complex -> LLM model tier
 tags: [recon, demo]
 ```
 
+Lab host names: `{windows_server}`, `{domain_controller}`, `{ubuntu_host}`, `{web_server}`, `{traffic_sink}`, `{whole_subnet}`, `{replay_source}`.
+They work in `target` and anywhere in `params`; the addresses come from the Lab page. Keep the
+quotes, YAML needs them. `update.sh` resets the shipped scenario files, so put changes in a file
+of your own.
+
 ### Generator params cheat-sheet
 
 - **ssh_bruteforce** — `username`, `port`, `wordlist`, `tasks`, `stop_on_success`
 - **flightsim** — `module` (c2 | miner | tunnel-dns | tunnel-icmp | dga | …), `extra: ["--sink","<lab-ip>"]` (required in sealed egress)
 - **nmap** — `profile` (port_scan | port_sweep | darknet | rdp_recon | rpc_recon | smb_recon | full | raw), `ports`, `flags: [...]`
-- **external_tool** — `command` (template; `{target}` / `{ip}` / `{source_ip}` substituted), `label`. The workhorse for Impacket / NetExec / kerbrute / sqlmap / hping3.
+- **external_tool** — `command` (template; `{target}` / `{ip}` / `{source_ip}` and the lab login `{domain}` / `{user}` / `{password}` substituted), `label`. The workhorse for Impacket / NetExec / kerbrute / sqlmap / hping3.
 - **pcap_reorigin** — `pcap`, `mode` (endpoints | pnat | map), `new_src`/`lab_src`, `pnat: ["oldCIDR:newCIDR"]`, `iface` (blank = rewrite only), `mbps`, `loop`
 - **atomic** — `atomic` (ATT&CK test id), `test_numbers`
 
@@ -298,8 +307,11 @@ The sidebar has two groups.
 
 **Manage**
 
+- **Lab**: addresses of the lab machines, the lab login, the allowed address ranges, internet
+  egress and dry run. It can ping the hosts and tell you whether an address would be allowed.
+  Only private ranges can be added here; a public one has to go in `.env` by hand.
 - **Sensor**: address and credentials of the NDR, or mock data for a demo.
-- **System**: which generators are installed, the lab limits in force, the AI write-up
+- **System**: which generators are installed, the AI write-up
   (see below), guardrails, and the console password.
 
 Runs go one at a time, and a second one waits in a queue, so one run never takes credit
@@ -404,7 +416,7 @@ By default a sealed lab **skips** it ("public target refused"). To enable it
 allowlist — everything else stays sealed:
 
 ```
-REDSIM_CANARY_EGRESS_HOSTS=google.com    # in .env, then restart
+REDSIM_CANARY_EGRESS_HOSTS=google.com    # or on the Lab page; in .env, then restart
 ```
 
 (The broad knobs `egress_mode != sealed` + `REDSIM_ALLOW_PUBLIC_TARGETS=1` also

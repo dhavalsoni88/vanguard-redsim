@@ -4,10 +4,10 @@ id: ext-rpc-targeted
 name: RPC targeted recon (Impacket rpcdump)
 technique: T1087
 generator: external_tool
-target: 192.168.20.30
+target: "{windows_server}"
 description: Impacket rpcdump against a lab DC.
 params:
-  command: "rpcdump.py lab.local/admin:Lab123!@{target}"
+  command: "rpcdump.py {domain}/{user}:{password}@{target}"
   label: impacket
   max_seconds: 150
 expected_detections: ["RPC Targeted Recon"]

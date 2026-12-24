@@ -105,7 +105,7 @@ class TestScoring(unittest.TestCase):
 
 class TestScenarios(unittest.TestCase):
     def test_all_load(self):
-        scens = load_scenarios(SCEN_DIR)
+        scens = load_scenarios(SCEN_DIR, get_settings().hosts)
         self.assertGreaterEqual(len(scens), 13)
         for s in scens.values():
             self.assertTrue(s.generator)
@@ -116,7 +116,7 @@ class TestScenarios(unittest.TestCase):
         from harness.inventory import LabInventory
         s = get_settings()
         gens = build_registry(s, LabInventory(["192.168.20.0/24"]))
-        scens = load_scenarios(SCEN_DIR)
+        scens = load_scenarios(SCEN_DIR, get_settings().hosts)
         for sc in scens.values():
             self.assertIn(sc.generator, gens, f"{sc.id} -> unknown generator {sc.generator}")
 
@@ -130,7 +130,7 @@ class TestOrchestratorMock(unittest.TestCase):
         s.egress_mode = "sealed"
         orch = Orchestrator(s)
         orch._dwell = lambda sec: None
-        scens = load_scenarios(SCEN_DIR)
+        scens = load_scenarios(SCEN_DIR, get_settings().hosts)
         res = orch.run_scenario(scens["ssh-bruteforce-ubuntu"])
         self.assertEqual(res.outcome, ScenarioOutcome.HIT)
 
@@ -262,6 +262,57 @@ class TestSettingsPersistence(unittest.TestCase):
             config.reload_settings()
 
 
+class TestLab(unittest.TestCase):
+    """The lab's own addresses and login, set in the console and kept in .env."""
+
+    def setUp(self):
+        import tempfile, config
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.addCleanup(config.reload_settings)  # runs after the environment is put back
+        env = mock.patch.dict(os.environ, {"REDSIM_ENV_FILE": os.path.join(tmp.name, ".env")})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_odd_passwords_survive_a_restart(self):
+        import config
+        from dotenv import dotenv_values
+        for value in ("Lab123!", "a #b", "it's", 'say "hi"', "back\\slash", "back\\'both", "$HOME", " pad ", "#x", "a=b", ""):
+            path = config.apply_env_updates({"REDSIM_LAB_PASSWORD": value})
+            self.assertEqual(dotenv_values(path)["REDSIM_LAB_PASSWORD"], value)
+            del os.environ["REDSIM_LAB_PASSWORD"]  # as after a restart: only the file is left
+            self.assertEqual(config.reload_settings().lab_password, value)
+        before = path.read_text()
+        for value in ("x\nREDSIM_LAB_SCOPES=0.0.0.0/0", "${HOME}"):
+            with self.assertRaises(ValueError):
+                config.apply_env_updates({"REDSIM_LAB_PASSWORD": value})
+        self.assertEqual(path.read_text(), before)
+
+    def test_every_scenario_follows_the_lab_hosts(self):
+        import config
+        os.environ["REDSIM_LAB_HOSTS"] = "windows_server=10.1.1.30, traffic_sink=10.1.1.9"
+        scens = load_scenarios(SCEN_DIR, config.reload_settings().hosts)
+        self.assertEqual(scens["rdp-recon"].target, "10.1.1.30")
+        self.assertEqual(scens["c2-hidden-tunnel"].params["extra"], ["--sink", "10.1.1.9"])
+        self.assertEqual(scens["port-scan-host"].target, "192.168.20.55")  # not changed, keeps its default
+        for sc in scens.values():
+            self.assertNotIn("{", sc.target, sc.id)
+
+    def test_login_is_one_argument_and_stays_out_of_results(self):
+        from copy import copy
+        from harness.generators.external_tool import ExternalToolGenerator
+        s = copy(get_settings())
+        s.dry_run, s.lab_domain, s.lab_user, s.lab_password = False, "corp.lab", "tester", "p w'{ip}"
+        g = ExternalToolGenerator(s, LabInventory(["192.168.20.0/24"], "sealed", False))
+        sc = Scenario.from_dict({"id": "x", "generator": "external_tool", "target": "192.168.20.20",
+                                 "params": {"command": "echo {domain}/{user}:{password}@{target} {other}"}})
+        self.assertEqual(g._build_cmd(sc), ["echo", "corp.lab/tester:p w'{ip}@192.168.20.20", "{other}"])
+        res = g.fire(sc)
+        self.assertEqual(res.status, FireStatus.FIRED)
+        self.assertIn("corp.lab/tester:****@", res.stdout_tail)
+        self.assertNotIn("p w'", str(res))
+
+
 class TestAnalysis(unittest.TestCase):
     def test_deterministic_analysis_without_llm(self):
         from harness.analysis import build_analysis
@@ -309,7 +360,7 @@ class TestAnalysis(unittest.TestCase):
         s.llm_backend = "none"
         orch = Orchestrator(s)
         orch._dwell = lambda sec: None
-        scens = load_scenarios(SCEN_DIR)
+        scens = load_scenarios(SCEN_DIR, get_settings().hosts)
         res = orch.run_scenario(scens["ssh-bruteforce-ubuntu"])
         self.assertIsNotNone(res.analysis)
         self.assertTrue(res.analysis["mitigations"])
@@ -678,6 +729,59 @@ class TestConsole(unittest.TestCase):
         while self.client.get("/api/active").json()["active"] and time.time() < end:
             time.sleep(0.05)
         self.server._runner.submit(lambda: None).result(5)  # the worker is really done
+
+    def _save(self, **fields):
+        return self.client.post("/api/settings", json=fields).json()
+
+    def test_lab_page_saves_and_refuses(self):
+        import config
+        env = self.dir / "env"
+        self.addCleanup(config.reload_settings)
+        p = mock.patch.dict(os.environ, {"REDSIM_ENV_FILE": str(env)})
+        p.start()
+        self.addCleanup(p.stop)
+        self.assertTrue(self._save(lab_hosts={"windows_server": " 10.1.1.30 ", "whole_subnet": "10.1.1.7/24"},
+                                   lab_scopes="10.1.1.5/24\n10.1.1.0/24, 192.168.9.0/24", lab_password="s3cret pw",
+                                   canary_egress_hosts="google.com", dry_run=True)["ok"])
+        s = config.get_settings()
+        self.assertEqual((s.hosts["windows_server"], s.hosts["whole_subnet"]), ("10.1.1.30", "10.1.1.0/24"))
+        self.assertEqual(s.scopes_list, ["10.1.1.0/24", "192.168.9.0/24"])
+        self.assertTrue(s.dry_run)
+
+        saved = env.read_text()
+        for bad in ({"lab_hosts": {"windows_server": "--script=x"}}, {"lab_hosts": {"windows_server": "10.1.1.0/24"}},
+                    {"lab_hosts": {"nobody": "10.1.1.1"}}, {"lab_scopes": "0.0.0.0/0"}, {"lab_scopes": "8.8.8.0/24"},
+                    {"lab_scopes": "10.0.0.0/8 oops"}, {"lab_scopes": " "}, {"egress_mode": "wide"},
+                    {"canary_egress_hosts": "http://x"}, {"lab_user": "a\nREDSIM_LAB_SCOPES=0.0.0.0/0"}):
+            self.assertIn("error", self._save(**bad), bad)
+        self.assertEqual(env.read_text(), saved)
+        self._save(lab_password="********", lab_user="tester")  # stars mean unchanged
+        self.assertEqual(config.get_settings().lab_password, "s3cret pw")
+
+    def test_lab_page_shows_what_would_be_refused(self):
+        self.server.get_settings().lab_scopes = "192.168.20.0/27"
+        body = self.client.get("/api/lab")
+        self.assertNotIn(get_settings().lab_password, body.text)
+        hosts = {h["name"]: h for h in body.json()["hosts"]}
+        self.assertTrue(hosts["windows_server"]["allowed"])
+        self.assertFalse(hosts["ubuntu_host"]["allowed"])
+        self.assertEqual(len(hosts["windows_server"]["used_by"]), 16)
+        self.assertEqual(len(hosts["replay_source"]["used_by"]), 1)
+        for address, ok in (("192.168.20.30", True), ("192.168.20.0/24", False), ("8.8.8.8", False), ("fd00::/8", False)):
+            self.assertEqual(self.client.post("/api/lab/check", json={"address": address}).json()["ok"], ok, address)
+
+    def test_ping_asks_only_allowed_hosts_and_never_during_a_run(self):
+        s = self.server.get_settings()
+        s.lab_scopes = "192.168.20.0/27"
+        self.assertIn("Dry run", self.client.post("/api/lab/ping").json()["error"])
+        fake = self.dir / "nmap"
+        fake.write_text('#!/bin/sh\necho "$@" >&2\necho "Host: 192.168.20.30 ()\tStatus: Up"\n')
+        fake.chmod(0o755)
+        s.dry_run, s.nmap_path = False, str(fake)
+        self.assertEqual(self.client.post("/api/lab/ping").json()["answers"],
+                         {"192.168.20.30": True, "192.168.20.20": False, "192.168.20.9": False})
+        with mock.patch.dict(self.server._active, {"r": {}}):
+            self.assertIn("Wait for the run", self.client.post("/api/lab/ping").json()["error"])
 
     def test_everything_is_closed_without_sign_in(self):
         from fastapi.testclient import TestClient

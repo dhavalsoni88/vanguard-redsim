@@ -2,11 +2,11 @@ id: ssh-bruteforce-ubuntu
 name: SSH Brute-Force against Ubuntu lab host
 technique: T1110.001
 generator: ssh_bruteforce
-target: 192.168.20.55
+target: "{ubuntu_host}"
 description: >
   Repeated SSH authentication failures against the lab Ubuntu server to exercise
   the NDR brute-force detection. Drives hydra with a tiny built-in lab password
-  list; fires only because 192.168.20.55 is inside a declared lab scope.
+  list; fires only because the target is inside a declared lab scope.
 params:
   username: root
   port: 22

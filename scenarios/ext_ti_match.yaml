@@ -4,7 +4,7 @@ id: ext-ti-match
 name: Threat Intelligence match
 technique: T1071
 generator: external_tool
-target: 192.168.20.9
+target: "{traffic_sink}"
 description: Connects to a host you've flagged as a TI indicator in the lab.
 params:
   command: "curl -s -o /dev/null http://{target}/"

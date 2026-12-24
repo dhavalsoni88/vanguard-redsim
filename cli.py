@@ -55,7 +55,7 @@ def _orchestrator(settings):
 
 
 def cmd_list(args):
-    scens = load_scenarios(SCEN_DIR)
+    scens = load_scenarios(SCEN_DIR, get_settings().hosts)
     if not scens:
         print("no scenarios found")
         return
@@ -69,7 +69,7 @@ def cmd_run(args):
     settings = get_settings()
     if args.dry_run:
         settings.dry_run = True
-    scens = load_scenarios(SCEN_DIR)
+    scens = load_scenarios(SCEN_DIR, get_settings().hosts)
     sc = scens.get(args.scenario)
     if not sc:
         print(f"unknown scenario: {args.scenario}")
@@ -84,7 +84,7 @@ def cmd_suite(args):
     settings = get_settings()
     if args.dry_run:
         settings.dry_run = True
-    scens = list(load_scenarios(SCEN_DIR).values())
+    scens = list(load_scenarios(SCEN_DIR, get_settings().hosts).values())
     if args.tags:
         want = set(args.tags.split(","))
         scens = [s for s in scens if want & set(s.tags)]

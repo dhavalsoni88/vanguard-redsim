@@ -2,7 +2,7 @@ id: ad-kerberoasting
 name: Active Directory Kerberoasting
 technique: T1558.003
 generator: atomic
-target: 192.168.20.20
+target: "{domain_controller}"
 description: >
   Runs the published Atomic Red Team Kerberoasting test against the lab AD host so
   the NDR observes the SPN-ticket request pattern. Requires REDSIM_ATOMIC_RUNNER

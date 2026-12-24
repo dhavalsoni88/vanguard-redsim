@@ -12,14 +12,16 @@ It authors no exploit logic of its own — it orchestrates tools the operator ch
 and installed, constrained to allowlisted lab targets.
 
 params:
-  command     : command template (required). {target} and {ip} are substituted.
-                e.g. "GetUserSPNs.py lab.local/svc:Pass -dc-ip {target} -request"
+  command     : command template (required). {target}, {ip}, {source_ip} and the lab
+                login {domain}, {user}, {password} are substituted.
+                e.g. "GetUserSPNs.py {domain}/{user}:{password} -dc-ip {target} -request"
   label       : friendly name for the tool (optional)
   needs_target: allowlist-check scenario.target (default true)
   max_seconds : timeout (default 240)
 """
 from __future__ import annotations
 
+import re
 import shlex
 import time
 from typing import List, Tuple
@@ -54,13 +56,18 @@ class ExternalToolGenerator(Generator):
         return True, "no target check"
 
     def _build_cmd(self, scenario: Scenario) -> List[str]:
-        template = scenario.params["command"]
-        src = str(scenario.params.get("source_ip", ""))
-        rendered = (template
-                    .replace("{target}", scenario.target or "")
-                    .replace("{ip}", scenario.target or "")
-                    .replace("{source_ip}", src))
-        return shlex.split(rendered)
+        s = self.settings
+        values = {"target": scenario.target or "", "ip": scenario.target or "",
+                  "source_ip": str(scenario.params.get("source_ip", "")),
+                  "domain": s.lab_domain, "user": s.lab_user, "password": s.lab_password}
+        # Split first, so a password with a space or a quote stays one argument.
+        return [re.sub(r"\{(\w+)\}", lambda m: values.get(m[1], m[0]), tok)
+                for tok in shlex.split(scenario.params["command"])]
+
+    def _hide(self, text: str) -> str:
+        """Results are stored, shown and exported: keep the lab password out of them."""
+        password = self.settings.lab_password
+        return text.replace(password, "****") if password else text
 
     def fire(self, scenario: Scenario) -> FireResult:
         started = time.time()
@@ -69,7 +76,7 @@ class ExternalToolGenerator(Generator):
             return self._skipped(scenario, info, started)
 
         cmd = self._build_cmd(scenario)
-        cmd_str = " ".join(cmd)
+        cmd_str = self._hide(" ".join(cmd))
         binary = cmd[0] if cmd else ""
 
         if self.settings.dry_run:
@@ -85,5 +92,5 @@ class ExternalToolGenerator(Generator):
             status=FireStatus.FIRED if rc == 0 else FireStatus.FIRED,  # ran => traffic emitted
             generator=self.key, target=scenario.target,
             started_at=started, ended_at=time.time(), command=cmd_str,
-            detail=f"{binary} rc={rc}", stdout_tail=out[-1500:],
+            detail=f"{binary} rc={rc}", stdout_tail=self._hide(out)[-1500:],
         )

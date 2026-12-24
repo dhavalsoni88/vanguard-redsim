@@ -3,7 +3,7 @@ id: rdp-recon
 name: RDP Recon (nmap rdp-ntlm-info)
 technique: T1018
 generator: nmap
-target: 192.168.20.30
+target: "{windows_server}"
 description: Fingerprints RDP via nmap rdp-ntlm-info to exercise the RDP Recon detection.
 params:
   profile: rdp_recon

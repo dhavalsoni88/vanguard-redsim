@@ -4,10 +4,10 @@ id: ext-remote-desktop
 name: Suspicious remote desktop (xfreerdp)
 technique: T1021.001
 generator: external_tool
-target: 192.168.20.30
+target: "{windows_server}"
 description: RDP auth to a lab host.
 params:
-  command: "xfreerdp /v:{target} /u:admin /p:Lab123! +auth-only"
+  command: "xfreerdp /v:{target} /u:{user} /p:{password} +auth-only"
   label: xfreerdp
   max_seconds: 150
 expected_detections: ["Suspicious Remote Desktop"]

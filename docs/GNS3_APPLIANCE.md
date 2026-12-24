@@ -121,7 +121,8 @@ you want a real OS to also run heavier tools interactively).
 ## Configure the appliance (lab scopes, NDR)
 
 The bench only fires at IPs inside `REDSIM_LAB_SCOPES`, so set it to your topology
-subnet(s). Edit `/opt/vanguard-redsim/.env` on the appliance:
+subnet(s). The console's **Lab** page does it, along with the lab hosts and login, and the
+**Sensor** page sets the NDR. Or edit `/opt/vanguard-redsim/.env` on the appliance:
 
 ```bash
 # on the appliance console / SSH:
@@ -132,7 +133,8 @@ sudo systemctl restart vanguard-redsim
 ```
 
 (Docker node: set the same as environment variables on the node, or exec in and
-edit `.env`, then restart the container.)
+edit `.env`, then restart the container. Variables set on the node win over what the console
+saved each time the container starts.)
 
 Check it's up: `systemctl status vanguard-redsim` (qcow2) or the node's logs.
 
@@ -160,7 +162,7 @@ pipx install impacket ; pipx install netexec
 |---|---|
 | Console unreachable from Win11 | Appliance has an IP on the **same** segment (`ip a`); ping it from Win11; service up (`systemctl status vanguard-redsim`). |
 | No IP on the appliance | Topology has no DHCP — set a static IP in `/etc/netplan/99-redsim.yaml` and `netplan apply`, or add a DHCP source. |
-| Scenarios all SKIPPED (allowlist) | `REDSIM_LAB_SCOPES` doesn't include the target subnet — edit `.env`, restart. |
+| Scenarios all SKIPPED (allowlist) | `REDSIM_LAB_SCOPES` doesn't include the target subnet — add it on the console's Lab page. |
 | nmap/tcpreplay "permission denied" | The service runs as root for raw sockets; if you changed the user, restore root or grant `CAP_NET_RAW`/`CAP_NET_ADMIN`. |
 | Scenarios fire but UNSCORED | NDR not configured — set `VECTRA_BASE_URL` + token in `.env` (or `VECTRA_MOCK=1` to demo). |
 | Boot is slow | Expected on first boot; cloud-init is disabled in the image so it shouldn't hang waiting for a datasource. |

@@ -4,10 +4,10 @@ id: ext-share-enum
 name: File share enumeration (NetExec)
 technique: T1135
 generator: external_tool
-target: 192.168.20.30
+target: "{windows_server}"
 description: NetExec share enumeration.
 params:
-  command: "nxc smb {target} -u admin -p Lab123! --shares"
+  command: "nxc smb {target} -u {user} -p {password} --shares"
   label: netexec
   max_seconds: 150
 expected_detections: ["File Share Enumeration"]

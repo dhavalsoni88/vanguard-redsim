@@ -137,7 +137,7 @@ id: my-scenario
 name: Something
 technique: T1110.001
 generator: ssh_bruteforce
-target: 192.168.20.55
+target: "{ubuntu_host}"   # address from the console's Lab page, or write one here
 params: { username: root, port: 22 }
 expected_detections: [Brute-Force]
 dwell_seconds: 90

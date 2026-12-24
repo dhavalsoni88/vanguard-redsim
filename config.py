@@ -24,6 +24,24 @@ except Exception:  # pragma: no cover - fallback if pydantic-settings absent
 _DEFAULT_LAB_SCOPES = "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
 
 
+# The lab machines scenarios refer to by name, as in target: "{windows_server}".
+DEFAULT_HOSTS = {
+    "windows_server": "192.168.20.30",
+    "domain_controller": "192.168.20.20",
+    "ubuntu_host": "192.168.20.55",
+    "web_server": "192.168.20.40",
+    "traffic_sink": "192.168.20.9",
+    "whole_subnet": "192.168.20.0/24",
+    "replay_source": "192.168.20.77",  # made-up sender for replayed captures, no machine behind it
+}
+
+
+def _hosts(self) -> dict:
+    """DEFAULT_HOSTS with the changes from REDSIM_LAB_HOSTS ("name=address,name=address")."""
+    pairs = (p.split("=", 1) for p in self.lab_hosts.split(",") if "=" in p)
+    return {**DEFAULT_HOSTS, **{k.strip(): v.strip() for k, v in pairs}}
+
+
 if _PYDANTIC:
 
     class Settings(BaseSettings):
@@ -39,6 +57,13 @@ if _PYDANTIC:
         allow_public_targets: bool = Field(default=False, alias="REDSIM_ALLOW_PUBLIC_TARGETS")
         canary_egress_hosts: str = Field(default="", alias="REDSIM_CANARY_EGRESS_HOSTS")
         allow_flightsim_egress: bool = Field(default=False, alias="REDSIM_FLIGHTSIM_EGRESS")
+
+        # --- Lab machines and the login scenarios use on them ---
+        lab_hosts: str = Field(default="", alias="REDSIM_LAB_HOSTS")
+        hosts = property(_hosts)
+        lab_domain: str = Field(default="lab.local", alias="REDSIM_LAB_DOMAIN")
+        lab_user: str = Field(default="admin", alias="REDSIM_LAB_USER")
+        lab_password: str = Field(default="Lab123!", alias="REDSIM_LAB_PASSWORD")
 
         # --- Egress model for traffic generators ---
         # "sealed"  => generators must target internal sinks/hosts only
@@ -165,6 +190,8 @@ if _PYDANTIC:
 else:  # pragma: no cover - minimal env-only fallback
 
     class Settings:
+        hosts = property(_hosts)
+
         def __init__(self) -> None:
             self.data_dir = os.environ.get("REDSIM_DATA_DIR", "/var/lib/vanguard-redsim")
             self.lab_scopes = os.environ.get("REDSIM_LAB_SCOPES", _DEFAULT_LAB_SCOPES)
@@ -172,6 +199,10 @@ else:  # pragma: no cover - minimal env-only fallback
             self.canary_egress_hosts = os.environ.get("REDSIM_CANARY_EGRESS_HOSTS", "")
             self.allow_flightsim_egress = os.environ.get("REDSIM_FLIGHTSIM_EGRESS", "0") in {"1", "true", "True"}
             self.egress_mode = os.environ.get("REDSIM_EGRESS_MODE", "sealed").lower()
+            self.lab_hosts = os.environ.get("REDSIM_LAB_HOSTS", "")
+            self.lab_domain = os.environ.get("REDSIM_LAB_DOMAIN", "lab.local")
+            self.lab_user = os.environ.get("REDSIM_LAB_USER", "admin")
+            self.lab_password = os.environ.get("REDSIM_LAB_PASSWORD", "Lab123!")
             # NDR_* preferred, VECTRA_* kept as backward-compatible fallback
             def _ndr(primary, legacy, default=None):
                 return os.environ.get(primary, os.environ.get(legacy, default))
@@ -262,12 +293,13 @@ _settings: Optional["Settings"] = None
 def get_settings() -> "Settings":
     global _settings
     if _settings is None:
-        _settings = Settings()
+        # Read the same file apply_env_updates writes, or saved settings vanish on a restart.
+        _settings = Settings(_env_file=env_file_path()) if _PYDANTIC else Settings()
     return _settings
 
 
 # --------------------------------------------------------------------------
-# Runtime settings persistence (used by the web console's Sensor and System pages).
+# Runtime settings persistence (used by the web console's Lab, Sensor and System pages).
 #
 # The appliance/service reads config from a `.env` in the working directory
 # (see vanguard-redsim.service: WorkingDirectory=/opt/vanguard-redsim). Writing
@@ -283,6 +315,15 @@ def env_file_path() -> Path:
     return Path.cwd() / ".env"
 
 
+def _env_value(val: str) -> str:
+    """Written so that reading the file gives back exactly this value."""
+    if any(c in val for c in "\r\n\0") or "${" in val:
+        raise ValueError("a setting cannot contain a line break or ${")
+    if not any(c in val for c in " #'\"\\"):
+        return val
+    return "'" + val.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
 def apply_env_updates(updates: dict) -> Path:
     """Merge {ENV_NAME: value} into the .env file and the live process env.
 
@@ -291,7 +332,7 @@ def apply_env_updates(updates: dict) -> Path:
     """
     path = env_file_path()
     lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
-    remaining = {k: str(v) for k, v in updates.items()}
+    remaining = {k: _env_value(str(v)) for k, v in updates.items()}
     out = []
     for line in lines:
         stripped = line.lstrip()

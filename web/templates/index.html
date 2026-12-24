@@ -166,6 +166,7 @@ hr{width:100%;border:0;border-top:1px solid var(--line);margin:0}
     <a href="#/captures"><svg class="i" viewBox="0 0 24 24"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5"/></svg>Captures</a>
   </div>
   <div class="group"><span>Manage</span>
+    <a href="#/lab"><svg class="i" viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.500 7.500-8 9-4.500-1.500-8-4-8-9V6z"/></svg>Lab</a>
     <a href="#/sensor"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M7.800 16.200a6 6 0 0 1 0-8.400M16.200 7.800a6 6 0 0 1 0 8.400M5 19a10 10 0 0 1 0-14M19 5a10 10 0 0 1 0 14"/></svg>Sensor</a>
     <a href="#/system"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>System</a>
   </div>
@@ -234,7 +235,7 @@ async function loadStatus() {
   doctor = await api("/api/doctor");
   const g = Object.values(doctor.generators);
   const sensor = doctor.ndr_mock ? "Mock data" : doctor.ndr_configured ? "Configured" : "Not set up";
-  const rows = [["Lab", doctor.egress_mode === "sealed" ? "Sealed" : "Controlled egress"], ["Sensor", sensor],
+  const rows = [["Lab", doctor.egress_mode === "sealed" ? "Sealed" : "Not sealed"], ["Sensor", sensor],
     ["Generators", `${g.filter(x => x.ready).length} of ${g.length}`]];
   if (doctor.dry_run) rows.push(["Dry run", "On, nothing is sent"]);
   $("#status").innerHTML = rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("");
@@ -634,6 +635,45 @@ function read(form) { const o = {}; for (const e of form.elements) if (e.name) {
 function saver(form, after) { form.onsubmit = async ev => { ev.preventDefault(); const b = $("[data-save]", form); b.disabled = true;
   try { const r = await post("/api/settings", read(form)); await loadStatus(); toast(after?.(r) || "Saved"); } catch (e) { toast(e.message); } b.disabled = false; }; }
 
+pages.lab = async () => {
+  const d = await api("/api/lab");
+  return v => {
+    const label = n => esc(n.replaceAll("_", " ").replace(/^./, c => c.toUpperCase())), open = d.egress_mode !== "sealed" && d.allow_public_targets;
+    v.innerHTML = `<form class="stack" style="gap:24px"><div class="head"><div><h1>Lab</h1><p class="sub">The machines RedSim attacks, and what it may never touch</p></div><button class="btn pri" data-save>Save changes</button></div>
+      <section class="card"><div class="top"><h2>Lab hosts</h2><span class="note dim">Change an address here and every scenario follows</span></div>
+        <div class="scroll"><table style="min-width:640px"><thead><tr><th scope="col">Host</th><th scope="col">Address</th><th scope="col">Used by</th><th scope="col">State</th></tr></thead><tbody>${d.hosts.map(h => `<tr><th scope="row">${label(h.name)}</th>
+          <td class="field" style="display:table-cell"><input class="mono" style="max-width:200px" data-host="${esc(h.name)}" value="${esc(h.address)}" aria-label="Address of ${label(h.name)}" required></td>
+          <td title="${esc(h.used_by.join("\n"))}">${h.used_by.length ? plural(h.used_by.length, "scenario") : "Nothing"}</td><td data-state="${esc(h.address)}" class="${h.allowed ? "" : "bad"}">${h.allowed ? "Allowed" : "Outside the allowed ranges"}</td></tr>`).join("")}</tbody></table></div>
+        <div class="row" style="margin-top:16px"><button type="button" class="btn sm" id="ping">Check which hosts answer</button><span class="note">Pings the saved addresses. The replay source is a made-up sender, so it is left out</span></div></section>
+      <section class="card stack"><div><h2>Lab login</h2><p class="note" style="margin-top:4px">The account attacks use on Windows and the domain. Use a lab account only: the attack tools send it over the network.</p></div>
+        <div class="fields">${field("Domain", "lab_domain")}${field("User name", "lab_user", 'autocomplete="off"')}${field("Password", "lab_password", 'type="password" autocomplete="new-password"')}</div></section>
+      <div class="cols"><section class="card stack" style="flex:1 1 360px"><div><h2>Allowed address ranges</h2><p class="note" style="margin-top:4px">Attacks on anything else are refused.</p></div>
+        <label class="field">One range per line<textarea name="lab_scopes" rows="4" required></textarea></label><hr>
+        <label class="field">Would this address or range be allowed?<input id="probe" class="mono" placeholder="8.8.8.8"></label>
+        <button type="button" class="btn sm" id="check">Check it</button><p class="note" id="answer" role="status">Uses the saved ranges and the same check that runs before every attack.</p></section>
+      <section class="card stack" style="flex:1 1 360px"><h2>Safety</h2>${check("Dry run", "dry_run", "Attacks are planned and logged, but nothing is sent. Starts with the next run")}<hr>
+        ${check("Attacks may reach any public address", "open", "Stays open until you turn it off. To let out a single run, leave this off and use the egress choice on the Scenarios page")}
+        ${check("Flightsim may contact its own test servers", "allow_flightsim_egress", "Some flightsim attacks need AlphaSOC on the internet")}
+        ${field("Public hosts the mining test may always reach", "canary_egress_hosts", 'placeholder="google.com"')}</section></div>
+      <p class="note">Saved in <span class="mono">${esc(d.env_file)}</span> and used from the next run you start.</p></form>`;
+    const f = $("form", v); fill(f, {...d, open});
+    f.onsubmit = async ev => {
+      ev.preventDefault();
+      const b = $("[data-save]", f), {open, ...o} = read(f); b.disabled = true;
+      o.egress_mode = open ? "controlled" : "sealed"; o.allow_public_targets = open;
+      o.lab_password = f.lab_password.value;
+      o.lab_hosts = Object.fromEntries($$("[data-host]", f).map(i => [i.dataset.host, i.value]));
+      try { await post("/api/settings", o); await loadStatus(); await route(); toast("Saved"); } catch (e) { toast(e.message); }
+      b.disabled = false;
+    };
+    guard($("#ping", f), async () => { const {answers} = await post("/api/lab/ping", {});
+      for (const [a, up] of Object.entries(answers)) $$(`[data-state="${CSS.escape(a)}"]`, f).forEach(e => { e.textContent = up ? "Answers" : "No answer"; e.className = up ? "" : "bad"; }); });
+    guard($("#check", f), async () => { const r = await post("/api/lab/check", {address: f.probe.value}), a = $("#answer", f);
+      a.textContent = `${r.ok ? "Allowed" : "Refused"}: ${r.reason}`; a.className = r.ok ? "note" : "note bad"; });
+    f.probe.onkeydown = ev => { if (ev.key === "Enter") { ev.preventDefault(); $("#check", f).click(); } };
+  };
+};
+
 pages.sensor = async () => {
   const d = await api("/api/settings");
   return v => {
@@ -657,12 +697,10 @@ pages.system = async () => {
       <details data-auth="subscription"><summary style="cursor:pointer">Import a sign-in from another computer</summary><div class="stack" style="margin-top:12px"><p class="note">Run <span class="mono">${cmd} login</span> on a computer with a browser, then paste the contents of <span class="mono">${file}</span>.</p>
         <label class="field">Session file contents<textarea rows="3" data-session="${be}"></textarea></label><button type="button" class="btn sm" data-import="${be}">Import sign-in</button></div></details>
       <button type="button" class="btn sm" data-logout="${be}">Sign out of ${name}</button></div>`;
-    const gens = Object.entries(doctor.generators), limit = (k, x, env) => `<div><dt>${k}<br><span class="mono dim" style="font-size:12px">${env}</span></dt><dd>${esc(x)}</dd></div>`;
-    v.innerHTML = `<div class="head"><div><h1>System</h1><p class="sub">What is installed, what the lab allows, and the AI write-up</p></div></div>
-      <div class="cols"><section class="card" style="flex:1.7 1 480px"><div class="top"><h2>Generators</h2><span class="note dim">${gens.filter(([, g]) => g.ready).length} of ${gens.length} ready</span></div><div class="scroll"><table style="min-width:520px"><thead><tr><th scope="col">Generator</th><th scope="col">Detail</th><th scope="col" class="num">State</th></tr></thead><tbody>${gens.map(([k, g]) =>
+    const gens = Object.entries(doctor.generators);
+    v.innerHTML = `<div class="head"><div><h1>System</h1><p class="sub">What is installed, the AI write-up and the console password</p></div></div>
+      <section class="card"><div class="top"><h2>Generators</h2><span class="note dim">${gens.filter(([, g]) => g.ready).length} of ${gens.length} ready</span></div><div class="scroll"><table style="min-width:520px"><thead><tr><th scope="col">Generator</th><th scope="col">Detail</th><th scope="col" class="num">State</th></tr></thead><tbody>${gens.map(([k, g]) =>
         `<tr><th scope="row">${esc(k)}</th><td style="padding-block:8px;overflow-wrap:anywhere">${esc(g.info || g.label)}</td><td class="num" style="white-space:nowrap">${g.ready ? "Ready" : g.optional ? "Optional, not set up" : "Missing"}</td></tr>`).join("")}</tbody></table></div></section>
-      <section class="card" style="flex:1 1 300px"><h2>Lab limits</h2><p class="note" style="margin:4px 0 12px">Set in <span class="mono">${esc(d.env_file)}</span>, then restart</p><dl class="facts">
-        ${limit("Allowed addresses", doctor.lab_scopes.join(", "), "REDSIM_LAB_SCOPES")}${limit("Internet egress", doctor.egress_mode === "sealed" ? "Sealed" : "Controlled", "REDSIM_EGRESS_MODE")}${limit("Allowed for the canary", doctor.canary_egress_hosts.join(", ") || "None", "REDSIM_CANARY_EGRESS_HOSTS")}${limit("Flightsim may leave the lab", doctor.allow_flightsim_egress ? "Yes" : "No", "REDSIM_FLIGHTSIM_EGRESS")}${limit("Dry run", doctor.dry_run ? "On, nothing is sent" : "Off", "REDSIM_DRY_RUN")}</dl></section></div>
       <form class="card stack"><div><h2>AI write-up</h2><p class="note" style="margin-top:4px">Adds a written explanation to each result. The built-in analysis is always there without it.</p></div>
         <div class="fields"><label class="field">Written by<select name="llm_backend"><option value="none">Nobody, built-in analysis only</option><option value="claude_code">Claude Code</option><option value="codex">ChatGPT Codex</option></select></label>${field("Give up after, seconds", "llm_timeout", 'type="number" min="5"')}</div>
         ${check("Write one for every run", "explain_default")}

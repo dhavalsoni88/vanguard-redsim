@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -34,12 +35,12 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from config import get_settings, apply_env_updates, reload_settings
+from config import DEFAULT_HOSTS, get_settings, apply_env_updates, env_file_path, reload_settings
 from harness import coverage as coverage_map
 from harness.scenarios import load_scenarios
 from harness.orchestrator import Orchestrator
 from harness.store import RunStore
-from harness.inventory import LabInventory
+from harness.inventory import LabInventory, is_private_range
 from harness.generators import build_registry
 from harness.models import RunScoreCard, Scenario
 from web import auth
@@ -151,9 +152,12 @@ async def api_password(req: PasswordReq, request: Request) -> JSONResponse:
     return auth.open_session(request)
 
 
+def _inventory(s) -> LabInventory:
+    return LabInventory(s.scopes_list, s.egress_mode, getattr(s, "allow_public_targets", False))
+
+
 def _generators(s) -> dict:
-    inv = LabInventory(s.scopes_list, s.egress_mode, getattr(s, "allow_public_targets", False))
-    return build_registry(s, inv)
+    return build_registry(s, _inventory(s))
 
 
 def _is_hostname(target: str) -> bool:
@@ -194,7 +198,7 @@ def _recent_results(s) -> List[dict]:
 
 @app.get("/api/scenarios")
 async def api_scenarios() -> dict:
-    scens = load_scenarios(SCEN_DIR)
+    scens = load_scenarios(SCEN_DIR, get_settings().hosts)
     s = get_settings()
     gens = _generators(s)
     category = {n: c for (n, c, *_rest) in reversed(coverage_map.ENTRIES)}
@@ -248,6 +252,67 @@ async def api_doctor() -> dict:
         "llm_info": binfo,
         "model_tiers": {"simple": s.model_simple, "moderate": s.model_moderate, "complex": s.model_complex},
     }
+
+
+@app.get("/api/lab")
+async def api_lab() -> dict:
+    """The machines scenarios aim at, and the limits every attack is held to."""
+    s = get_settings()
+    inv = _inventory(s)
+    raw = load_scenarios(SCEN_DIR, {}).values()  # names left in, to see who uses what
+    return {
+        "hosts": [{"name": name, "address": address, "allowed": inv.check_scope(address).ok,
+                   "used_by": [sc.name for sc in raw if "{%s}" % name in f"{sc.target} {sc.params}"]}
+                  for name, address in s.hosts.items()],
+        "lab_domain": s.lab_domain,
+        "lab_user": s.lab_user,
+        "lab_password": "********" if s.lab_password else "",
+        "lab_scopes": "\n".join(s.scopes_list),
+        "egress_mode": s.egress_mode,
+        "allow_public_targets": s.allow_public_targets,
+        "canary_egress_hosts": ", ".join(s.canary_egress_list),
+        "allow_flightsim_egress": s.allow_flightsim_egress,
+        "dry_run": s.dry_run,
+        "env_file": str(env_file_path()),
+    }
+
+
+class CheckReq(BaseModel):
+    address: str
+
+
+# Not async: looking up a name can hang in a sealed lab, and must not hold up the console.
+@app.post("/api/lab/check")
+def api_lab_check(req: CheckReq) -> dict:
+    chk = _inventory(get_settings()).check_scope(req.address.strip())
+    return {"ok": chk.ok, "reason": chk.reason}
+
+
+@app.post("/api/lab/ping")
+def api_lab_ping() -> dict:
+    """Which lab hosts answer. Sends a ping to each allowed one, so never while a run is scored."""
+    s = get_settings()
+    if s.dry_run:
+        return {"error": "Dry run is on, so nothing is sent"}
+    if _active:
+        return {"error": "Wait for the run to end: the sensor could mistake these pings for its attack"}
+    nmap = shutil.which(s.nmap_path)
+    if not nmap:
+        return {"error": "This needs nmap, which is not installed"}
+    inv = _inventory(s)
+    # shortcut: IPv4 hosts only, add a second nmap -6 call when a lab uses IPv6
+    ask = [a for n, a in s.hosts.items() if n != "replay_source" and "/" not in a and ":" not in a
+           and inv.check_scope(a).ok]
+    if not ask:
+        return {"error": "No lab host is inside the allowed ranges"}
+    try:
+        out = subprocess.run([nmap, "-sn", "-n", "-oG", "-", *ask], capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        return {"error": "nmap gave no answer within a minute"}
+    if out.returncode:
+        return {"error": f"nmap failed: {out.stderr.strip()[-200:]}"}
+    up = set(re.findall(r"^Host: (\S+) .*Status: Up", out.stdout, re.M))
+    return {"answers": {a: a in up for a in ask}}
 
 
 # where each CLI stores its subscription OAuth session (service runs as root)
@@ -325,7 +390,6 @@ async def api_settings_get() -> dict:
         "ndr_verify_tls": s.ndr_verify_tls,
         "ndr_mock": s.ndr_mock,
         "ndr_configured": s.ndr_configured,
-        "env_file": str(__import__("config").env_file_path()),
     }
 
 
@@ -359,6 +423,17 @@ class SettingsReq(BaseModel):
     ndr_client_secret: Optional[str] = None
     ndr_verify_tls: Optional[bool] = None
     ndr_mock: Optional[bool] = None
+    # Lab machines and limits
+    lab_hosts: Optional[Dict[str, str]] = None
+    lab_domain: Optional[str] = None
+    lab_user: Optional[str] = None
+    lab_password: Optional[str] = None
+    lab_scopes: Optional[str] = None
+    egress_mode: Optional[str] = None
+    allow_public_targets: Optional[bool] = None
+    canary_egress_hosts: Optional[str] = None
+    allow_flightsim_egress: Optional[bool] = None
+    dry_run: Optional[bool] = None
 
 
 # field name -> (.env key, type)
@@ -391,10 +466,67 @@ _SETTINGS_ENV = {
     "ndr_client_secret": "NDR_CLIENT_SECRET",
     "ndr_verify_tls": "NDR_VERIFY_TLS",
     "ndr_mock": "NDR_MOCK",
+    "lab_hosts": "REDSIM_LAB_HOSTS",
+    "lab_domain": "REDSIM_LAB_DOMAIN",
+    "lab_user": "REDSIM_LAB_USER",
+    "lab_password": "REDSIM_LAB_PASSWORD",
+    "lab_scopes": "REDSIM_LAB_SCOPES",
+    "egress_mode": "REDSIM_EGRESS_MODE",
+    "allow_public_targets": "REDSIM_ALLOW_PUBLIC_TARGETS",
+    "canary_egress_hosts": "REDSIM_CANARY_EGRESS_HOSTS",
+    "allow_flightsim_egress": "REDSIM_FLIGHTSIM_EGRESS",
+    "dry_run": "REDSIM_DRY_RUN",
 }
 _VALID_BACKENDS = {"none", "claude_code", "codex"}
 # secret fields: a masked value ('****') echoed from GET must NOT overwrite the stored secret
-_NDR_SECRET_FIELDS = {"ndr_token", "ndr_client_secret", "anthropic_api_key", "openai_api_key"}
+_SECRET_FIELDS = {"ndr_token", "ndr_client_secret", "anthropic_api_key", "openai_api_key", "lab_password"}
+
+
+def _words(text: str) -> List[str]:
+    return list(dict.fromkeys(re.split(r"[\s,]+", text.strip()))) if text.strip() else []
+
+
+def _clean_lab(data: dict, s) -> None:
+    """Check the lab machines and limits in `data`, and put them in the form .env keeps.
+
+    These decide what may be attacked, so a value that is not understood is refused, never dropped.
+    """
+    if "lab_hosts" in data:
+        hosts = dict(s.hosts)
+        for name, address in data["lab_hosts"].items():
+            label = name.replace("_", " ").capitalize()
+            if name not in hosts:
+                raise ValueError(f"there is no lab host called '{name}'")
+            is_range = "/" in DEFAULT_HOSTS.get(name, hosts[name])
+            try:
+                hosts[name] = str(ipaddress.ip_network(address.strip(), strict=False) if is_range
+                                  else ipaddress.ip_address(address.strip()))
+            except ValueError:
+                raise ValueError(f"{label}: '{address}' is not " + (
+                    "a range like 192.168.20.0/24" if is_range else "an IP address"))
+        data["lab_hosts"] = ",".join(f"{k}={v}" for k, v in hosts.items())
+    if "lab_scopes" in data:
+        ranges = []
+        for text in _words(data["lab_scopes"]):
+            try:
+                net = ipaddress.ip_network(text, strict=False)
+            except ValueError:
+                raise ValueError(f"'{text}' is not a range like 192.168.20.0/24")
+            if not is_private_range(net) and text not in s.scopes_list:
+                raise ValueError(f"{net} is not a private range. If this lab really uses it, "
+                                 f"add it to REDSIM_LAB_SCOPES in {env_file_path()} and restart")
+            ranges.append(str(net))
+        if not ranges:
+            raise ValueError("keep at least one allowed range, or turn on dry run to send nothing")
+        data["lab_scopes"] = ",".join(dict.fromkeys(ranges))
+    if data.get("egress_mode", "sealed") not in {"sealed", "controlled"}:
+        raise ValueError("egress_mode is sealed or controlled")
+    if "canary_egress_hosts" in data:
+        names = _words(data["canary_egress_hosts"])
+        for name in names:
+            if not re.fullmatch(r"[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?", name):
+                raise ValueError(f"'{name}' is not a host name like google.com")
+        data["canary_egress_hosts"] = ",".join(names)
 
 
 @app.post("/api/settings")
@@ -402,6 +534,10 @@ async def api_settings_post(req: SettingsReq) -> dict:
     data = req.model_dump(exclude_none=True) if hasattr(req, "model_dump") else req.dict(exclude_none=True)
     if "llm_backend" in data and data["llm_backend"] not in _VALID_BACKENDS:
         return {"error": f"invalid backend '{data['llm_backend']}' (none|claude_code|codex)"}
+    try:
+        _clean_lab(data, get_settings())
+    except ValueError as e:
+        return {"error": str(e)}
     if "llm_timeout" in data:
         try:
             data["llm_timeout"] = max(5, int(data["llm_timeout"]))
@@ -420,7 +556,7 @@ async def api_settings_post(req: SettingsReq) -> dict:
         if not env_key:
             continue
         # a masked secret echoed back from GET means "unchanged" — don't clobber it
-        if field in _NDR_SECRET_FIELDS and isinstance(val, str) and set(val) == {"*"}:
+        if field in _SECRET_FIELDS and isinstance(val, str) and set(val) == {"*"}:
             continue
         if isinstance(val, bool):
             updates[env_key] = "1" if val else "0"
@@ -598,7 +734,7 @@ def _apply_overrides(sc: Scenario, target: Optional[str],
 
 @app.post("/api/run")
 async def api_run(req: RunReq) -> dict:
-    scens = load_scenarios(SCEN_DIR)
+    scens = load_scenarios(SCEN_DIR, get_settings().hosts)
     if req.all or not req.scenario_ids:
         ids = list(scens.keys())
     else:
@@ -726,7 +862,7 @@ async def api_coverage() -> dict:
 
     # map each detection NAME -> the scenario that claims it, preferring one that
     # could fire right now, so the Coverage page can offer it.
-    scens = load_scenarios(SCEN_DIR)
+    scens = load_scenarios(SCEN_DIR, get_settings().hosts)
     states = {sc.id: _scenario_state(sc, gens, s) for sc in scens.values()}
     det_to_scenario: Dict[str, str] = {}
     for sc in sorted(scens.values(), key=lambda sc: states[sc.id][0] != "ready"):
@@ -776,7 +912,7 @@ async def api_stats() -> dict:
     total_runs = len(runs)
     avg_cov = round(sum(r["coverage_pct"] for r in runs) / total_runs, 1) if total_runs else 0.0
     last = runs[0] if runs else None
-    scenarios = load_scenarios(SCEN_DIR)
+    scenarios = load_scenarios(SCEN_DIR, get_settings().hosts)
     return {
         "agents": agents,
         "ready_count": sum(1 for a in agents.values() if a["ready"]),

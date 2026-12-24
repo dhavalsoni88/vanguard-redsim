@@ -4,7 +4,7 @@ id: ext-sqli
 name: SQL injection activity (sqlmap)
 technique: T1190
 generator: external_tool
-target: 192.168.20.40
+target: "{web_server}"
 description: sqlmap crawl/inject against a LAB web app.
 params:
   command: "sqlmap -u http://{target}/item?id=1 --batch --crawl=1"

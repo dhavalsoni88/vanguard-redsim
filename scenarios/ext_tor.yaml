@@ -4,7 +4,7 @@ id: ext-tor
 name: TOR activity
 technique: T1090.003
 generator: external_tool
-target: 192.168.20.9
+target: "{traffic_sink}"
 description: Routes a request over TOR (needs tor + controlled egress).
 params:
   command: "torsocks curl -s -o /dev/null https://check.torproject.org/"

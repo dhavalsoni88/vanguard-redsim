@@ -35,8 +35,7 @@ sudo ./install_generators.sh          # flightsim, impacket, netexec, kerbrute, 
 Then open **Coverage** — the detections turn to **Ready** and you can fire
 each one right there. The 10 **pcap** detections need one of your own red-team
 captures (upload on the **Captures** page); the 6 **behavioral** can't be forced.
-Before editing, set the example lab IPs/creds (`192.168.20.x`, `lab.local/admin`) in
-the scenario files or override destination/source per-run in the GUI.
+Before firing, set your lab's addresses and login on the console's **Lab** page.
 
 ---
 

@@ -2,7 +2,7 @@ id: c2-hidden-tunnel
 name: C2 beacon / hidden tunnel
 technique: T1071.001
 generator: flightsim
-target: 192.168.20.9
+target: "{traffic_sink}"
 description: >
   Generates C2-beacon and tunnel-pattern traffic via flightsim to exercise the
   NDR hidden-tunnel / external-remote-access detections. No implant is deployed;
@@ -10,7 +10,7 @@ description: >
 params:
   module: c2
   fast: true
-  extra: ["--sink", "192.168.20.9"]
+  extra: ["--sink", "{traffic_sink}"]
   max_seconds: 180
 expected_detections:
   - Hidden Tunnel
